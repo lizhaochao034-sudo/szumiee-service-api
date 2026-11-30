@@ -1,5 +1,6 @@
 """处理密码和本端 JWT 会话。"""
 
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -10,8 +11,8 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from argon2.low_level import Type
 
 COOKIE_NAME = "service_session"
-# 覆盖 /api 下全部业务接口（登录与学习进度同源），否则学习接口收不到会话 Cookie。
-COOKIE_PATH = "/api"
+# 部署在子路径（如 /servicesys）时由环境变量覆盖，否则学习接口收不到会话 Cookie。
+COOKIE_PATH = os.environ.get("COOKIE_PATH", "/api")
 SESSION_SECONDS = 1800
 ISSUER = "szumiee-service-api"
 AUDIENCE = "szumiee-service-web"
