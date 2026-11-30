@@ -102,7 +102,8 @@ def _catalogue(connection, account_id: str) -> list[dict]:
         chapter_items = []
         for chapter in chapters:
             tasks = connection.execute(sa.text(f"""
-                select task_id, name, coalesce(counts_toward_progress, true) as counts
+                select task_id, name, coalesce(description, '') as description,
+                       coalesce(counts_toward_progress, true) as counts
                 from {SCHEMA}.task
                 where course_id = :cid and chapter_id = :hid order by pos
             """), {"cid": course["course_id"], "hid": chapter["chapter_id"]}).mappings().all()
@@ -116,7 +117,12 @@ def _catalogue(connection, account_id: str) -> list[dict]:
                 where account_id = :aid and course_id = :cid and chapter_id = :hid
             """), {"aid": account_id, "cid": course["course_id"], "hid": chapter["chapter_id"]})
             task_items = [
-                {"id": task["task_id"], "name": task["name"], "done": task["task_id"] in done_ids}
+                {
+                    "id": task["task_id"],
+                    "name": task["name"],
+                    "description": task["description"],
+                    "done": task["task_id"] in done_ids,
+                }
                 for task in tasks
             ]
             done_count = sum(1 for task in task_items if task["done"])
