@@ -28,7 +28,7 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
     return is_supported
 
 
-def create_token(account_id: UUID, session_id: UUID, secret: str) -> str:
+def create_token(account_id: str, session_id: UUID, secret: str) -> str:
     """签发绑定当前服务和会话的短期令牌。"""
     now = datetime.now(timezone.utc)
     return jwt.encode(
@@ -45,7 +45,7 @@ def create_token(account_id: UUID, session_id: UUID, secret: str) -> str:
     )
 
 
-def read_token(token: str, secret: str) -> tuple[UUID, UUID] | None:
+def read_token(token: str, secret: str) -> tuple[str, UUID] | None:
     """验证签名和必要声明，成功时返回账号 ID 与会话 ID。"""
     try:
         claims = jwt.decode(
@@ -56,6 +56,6 @@ def read_token(token: str, secret: str) -> tuple[UUID, UUID] | None:
             audience=AUDIENCE,
             options={"require": ["iss", "aud", "sub", "jti", "iat", "exp"], "strict_aud": True},
         )
-        return UUID(claims["sub"]), UUID(claims["jti"])
+        return str(claims["sub"]), UUID(claims["jti"])
     except (jwt.InvalidTokenError, ValueError):
         return None
