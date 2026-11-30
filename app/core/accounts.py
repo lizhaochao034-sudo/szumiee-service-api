@@ -10,6 +10,7 @@ zg.account 本来没有 session_id 列，联调时通过迁移补一个可空列
 """
 
 import os
+from functools import lru_cache
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -91,11 +92,17 @@ def clear_session(connection, table: sa.Table, account_id, session_id) -> None:
     )
 
 
-def engine_for(settings) -> Engine | None:
-    """由运行配置构造数据库引擎；未配置返回 None。"""
+@lru_cache(maxsize=4)
+def _cached_engine(url: str) -> Engine:
+    """按连接串缓存引擎，避免每个请求新建连接池把隧道连接耗光。"""
     from .database import database_engine
 
+    return database_engine(url)
+
+
+def engine_for(settings) -> Engine | None:
+    """由运行配置取得（复用的）数据库引擎；未配置返回 None。"""
     url = settings.database_url
     if url is None:
         return None
-    return database_engine(url.get_secret_value())
+    return _cached_engine(url.get_secret_value())

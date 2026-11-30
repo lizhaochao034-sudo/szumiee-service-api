@@ -10,7 +10,8 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from argon2.low_level import Type
 
 COOKIE_NAME = "service_session"
-COOKIE_PATH = "/api/auth"
+# 覆盖 /api 下全部业务接口（登录与学习进度同源），否则学习接口收不到会话 Cookie。
+COOKIE_PATH = "/api"
 SESSION_SECONDS = 1800
 ISSUER = "szumiee-service-api"
 AUDIENCE = "szumiee-service-web"
