@@ -92,7 +92,8 @@ def _catalogue(connection, account_id: str) -> list[dict]:
             from {SCHEMA}.chapter where course_id = :cid order by pos
         """), {"cid": course["course_id"]}).mappings().all()
         materials = connection.execute(sa.text(f"""
-            select name, coalesce(url, '') as url from {SCHEMA}.course_material
+            select name, coalesce(url, '') as url, coalesce(access_code, '') as code
+            from {SCHEMA}.course_material
             where course_id = :cid order by pos
         """), {"cid": course["course_id"]}).mappings().all()
         homework = connection.execute(sa.text(f"""
@@ -143,7 +144,9 @@ def _catalogue(connection, account_id: str) -> list[dict]:
             "level": course["level"],
             "teacher": course["teacher_name"] or "",
             "ta": course["ta_name"] or "",
-            "resources": [{"name": m["name"], "url": m["url"]} for m in materials],
+            "resources": [
+                {"name": m["name"], "url": m["url"], "code": m["code"]} for m in materials
+            ],
             "homework": (
                 {"name": homework["name"], "status": homework["status"] or "", "url": ""}
                 if homework else None
