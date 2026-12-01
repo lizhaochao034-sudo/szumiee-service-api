@@ -42,7 +42,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | --- | --- | --- |
 | `xueyuan` | `xueyuan` | student |
 | `zhujiao` | `zhujiao` | ta |
-| `guanliyuan` | `guanliyuan` | mgmt |
+| `buzhang` | `buzhang` | mgmt |
 
 ## 环境变量
 
