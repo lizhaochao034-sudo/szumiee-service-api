@@ -42,3 +42,32 @@ unset SEED_PASSWORD
 - 凭据或会话无效时返回 401。认证配置不完整或数据库查询失败时返回 503。
 
 POST 请求的 Origin 必须命中 AUTH_ORIGINS，否则返回 403。前端开发代理应原样转发该头。多个来源用逗号分隔。会话使用 service_session HttpOnly Cookie，有效期 30 分钟。同一账号的新登录会撤销旧会话。HTTPS 部署时设置 COOKIE_SECURE=true。
+
+## 改用业务库 zhuogong_dev 联调（可选）
+
+如果后端直接读业务库的 `zg` 结构（账号表 `zg.account`、课程与进度表），按下面三步：
+
+```bash
+# 1) 补齐结构：会话列、资料提取码列、两张进度表（幂等）
+MIGRATION_DATABASE_URL=postgresql://…/zhuogong_dev \
+ALEMBIC_VERSION_SCHEMA=zg BUSINESS_SCHEMA=zg \
+uv run --locked alembic upgrade head
+
+# 2) 运行时用业务账号模式
+AUTH_MODE=account BUSINESS_SCHEMA=zg DATABASE_URL=postgresql://…/zhuogong_dev \
+uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8002
+
+# 3) 需要时创建联调账号（密码与用户名相同，仅联调）
+DATABASE_URL=postgresql://…/zhuogong_dev uv run --locked python -m scripts.bootstrap_demo_accounts
+```
+
+部署在子路径（如 `/servicesys`）时，再设置 `COOKIE_PATH=/servicesys/api`。
+
+| 环境变量 | 作用 | 默认 |
+|---|---|---|
+| `AUTH_MODE` | `account` 读 `zg.account`；`table` 读独立认证表 | `account` |
+| `BUSINESS_SCHEMA` | 业务 schema | `zg` |
+| `COOKIE_PATH` | 会话 Cookie 路径 | `/api` |
+| `ALEMBIC_VERSION_SCHEMA` | 迁移版本表所在 schema | `service_auth` |
+
+> 该库没有 `service_auth` schema，所以迁移时要把 `ALEMBIC_VERSION_SCHEMA` 指到 `zg`。

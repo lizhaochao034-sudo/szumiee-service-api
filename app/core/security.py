@@ -1,5 +1,6 @@
 """处理密码和本端 JWT 会话。"""
 
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -10,7 +11,8 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from argon2.low_level import Type
 
 COOKIE_NAME = "service_session"
-COOKIE_PATH = "/api/auth"
+# 部署在子路径（如 /servicesys）时由环境变量覆盖，否则学习接口收不到会话 Cookie。
+COOKIE_PATH = os.environ.get("COOKIE_PATH", "/api")
 SESSION_SECONDS = 1800
 ISSUER = "szumiee-service-api"
 AUDIENCE = "szumiee-service-web"
@@ -28,7 +30,7 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
     return is_supported
 
 
-def create_token(account_id: UUID, session_id: UUID, secret: str) -> str:
+def create_token(account_id: str, session_id: UUID, secret: str) -> str:
     """签发绑定当前服务和会话的短期令牌。"""
     now = datetime.now(timezone.utc)
     return jwt.encode(
@@ -45,7 +47,7 @@ def create_token(account_id: UUID, session_id: UUID, secret: str) -> str:
     )
 
 
-def read_token(token: str, secret: str) -> tuple[UUID, UUID] | None:
+def read_token(token: str, secret: str) -> tuple[str, UUID] | None:
     """验证签名和必要声明，成功时返回账号 ID 与会话 ID。"""
     try:
         claims = jwt.decode(
@@ -56,6 +58,6 @@ def read_token(token: str, secret: str) -> tuple[UUID, UUID] | None:
             audience=AUDIENCE,
             options={"require": ["iss", "aud", "sub", "jti", "iat", "exp"], "strict_aud": True},
         )
-        return UUID(claims["sub"]), UUID(claims["jti"])
+        return str(claims["sub"]), UUID(claims["jti"])
     except (jwt.InvalidTokenError, ValueError):
         return None
