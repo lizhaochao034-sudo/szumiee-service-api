@@ -23,7 +23,7 @@ COURSE_NAME = os.environ.get("DEMO_COURSE_NAME", "C 语言")
 ACCOUNTS = (
     ("xueyuan", "联调学员", "student", "xueyuan", "student"),
     ("zhujiao", "联调助教", "ta", "zhujiao", "ta"),
-    ("guanliyuan", "联调管理员", "mgmt", "guanliyuan", "admin"),
+    ("buzhang", "部长", "mgmt", "buzhang", "admin"),
 )
 
 
