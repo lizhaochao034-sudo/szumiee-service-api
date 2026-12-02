@@ -1,12 +1,8 @@
-"""账号来源适配层。
+"""为业务账号表和独立认证表提供统一的账号与会话操作。
 
-两种模式，由环境变量 AUTH_MODE 选择：
-
-  account（默认）—— 直接读写业务账号表 zg.account，登录名与密码即业务账号；
-  table          —— 读独立的认证表（AUTH_SCHEMA / AUTH_TABLE），用于没有业务账号表的库。
-
-zg.account 本来没有 session_id 列，联调时通过迁移补一个可空列；
-若该列不存在，登录会返回 503 而不是静默失败。
+AUTH_MODE 为 account 时使用业务账号表，否则使用独立认证表。
+此模块声明运行时需要的列并执行查询或更新，不负责建表；会话写入的
+事务提交与回滚由调用方管理。
 """
 
 import os
@@ -16,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import Engine, RowMapping
 
+# 两种模式的主键类型不同，以下仅声明运行时依赖的表和身份列。
 AUTH_MODE = os.environ.get("AUTH_MODE", "account")
 AUTH_SCHEMA = os.environ.get("AUTH_SCHEMA", "service_auth")
 AUTH_TABLE = os.environ.get("AUTH_TABLE", "account")
@@ -59,13 +56,35 @@ def table() -> sa.Table:
     return _business_table() if AUTH_MODE == "account" else _auth_table()
 
 
+# 账号查询与会话更新。
 def password_hash_of(connection, table: sa.Table, username: str) -> str | None:
-    """按登录名取密码哈希；不存在返回 None。"""
+    """按登录名读取账号的密码哈希。
+
+    Args:
+        connection: 调用方提供的数据库连接。
+        table: 当前认证模式的账号表。
+        username: 登录名。
+
+    Returns:
+        存储的哈希；没有匹配的登录名时返回 None。
+    """
     return connection.scalar(sa.select(table.c.password_hash).where(table.c.username == username))
 
 
 def claim_session(connection, table: sa.Table, username: str, expected_hash: str, session_id) -> RowMapping | None:
-    """原子地写入新会话并要求命中原哈希，返回账号身份。"""
+    """仅在密码哈希未变化时替换服务端会话。
+
+    Args:
+        connection: 调用方管理事务的数据库连接。
+        table: 当前认证模式的账号表。
+        username: 已通过密码校验的登录名。
+        expected_hash: 密码校验时读取的哈希。
+        session_id: 本次登录生成的会话标识。
+
+    Returns:
+        更新后的账号标识、姓名和角色；账号或哈希不再匹配时返回 None。
+    """
+    # 把哈希纳入更新条件，避免密码在校验后、写会话前变更仍能登录。
     return connection.execute(
         sa.update(table)
         .where(table.c.username == username, table.c.password_hash == expected_hash)
@@ -75,7 +94,17 @@ def claim_session(connection, table: sa.Table, username: str, expected_hash: str
 
 
 def identity_by_session(connection, table: sa.Table, account_id, session_id) -> RowMapping | None:
-    """校验账号与会话绑定关系，返回账号身份。"""
+    """查询仍与指定会话绑定的账号身份。
+
+    Args:
+        connection: 调用方提供的数据库连接。
+        table: 当前认证模式的账号表。
+        account_id: 会话令牌中的账号标识。
+        session_id: 会话令牌中的会话标识。
+
+    Returns:
+        匹配的账号标识、姓名和角色；没有匹配记录时返回 None。
+    """
     return connection.execute(
         sa.select(*[table.c[name] for name in IDENTITY_COLUMNS]).where(
             table.c.account_id == account_id, table.c.session_id == session_id
@@ -84,7 +113,15 @@ def identity_by_session(connection, table: sa.Table, account_id, session_id) -> 
 
 
 def clear_session(connection, table: sa.Table, account_id, session_id) -> None:
-    """撤销匹配的会话。"""
+    """仅撤销与指定账号和会话标识同时匹配的会话。
+
+    Args:
+        connection: 调用方管理事务的数据库连接。
+        table: 当前认证模式的账号表。
+        account_id: 要退出的账号标识。
+        session_id: 要撤销的会话标识。
+    """
+    # 按会话标识匹配，避免迟到的登出请求清除后来签发的会话。
     connection.execute(
         sa.update(table)
         .where(table.c.account_id == account_id, table.c.session_id == session_id)
@@ -101,7 +138,14 @@ def _cached_engine(url: str) -> Engine:
 
 
 def engine_for(settings) -> Engine | None:
-    """由运行配置取得（复用的）数据库引擎；未配置返回 None。"""
+    """从运行配置获取数据库引擎。
+
+    Args:
+        settings: 包含运行时连接地址的服务配置。
+
+    Returns:
+        缓存的 PostgreSQL 引擎；未配置连接时返回 None。
+    """
     url = settings.database_url
     if url is None:
         return None

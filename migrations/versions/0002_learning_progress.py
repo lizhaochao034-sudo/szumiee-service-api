@@ -1,12 +1,9 @@
-"""在业务库补齐学习进度所需的结构。
+"""补齐业务库的登录会话、资料访问和学习进度结构。
 
-本迁移面向业务 schema（默认 `zg`），与 0001 的独立认证库方案并存：
-- `zg.account.session_id`：服务端会话（登录时写入，登出清空）
-- `zg.course_material.access_code`：网盘提取码明文（联调期；正式版可改密文）
-- `zg.task_progress`：学员 × 任务完成状态
-- `zg.chapter_revision`：学员 × 章节版本号，用于并发校验
-
-全部使用 IF NOT EXISTS，可在已有联调库上重复执行而不报错。
+此迁移作用于 BUSINESS_SCHEMA 指定的业务模式（默认 zg），与 0001 的
+独立认证表不同。业务账号、课程资料、任务和章节表需要预先存在。
+账号会话列用于登录和登出，课程资料列保存联调期的明文网盘提取码；
+进度表按学员和任务记录完成状态，版本表按学员和章节记录并发校验版本号。
 """
 
 import os
@@ -60,10 +57,10 @@ ALTER TABLE {SCHEMA}.account DROP COLUMN IF EXISTS session_id;
 
 
 def upgrade() -> None:
-    """创建进度表并补列，兼容已有数据。"""
+    """补充业务列和进度表，同名对象已存在时不校正其定义。"""
     op.execute(UPGRADE_SQL)
 
 
 def downgrade() -> None:
-    """回滚本次迁移创建的对象。"""
+    """删除进度表和新增列，即使这些对象在升级前就已存在。"""
     op.execute(DOWNGRADE_SQL)

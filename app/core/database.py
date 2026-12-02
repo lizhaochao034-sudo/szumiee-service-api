@@ -1,11 +1,7 @@
-"""定义账号表及 PostgreSQL 连接。
+"""定义独立认证表的 SQLAlchemy 元数据与 PostgreSQL 引擎。
 
-联调环境允许通过环境变量覆盖认证表的模式与表名：
-  AUTH_SCHEMA（默认 service_auth）
-  AUTH_TABLE （默认 account）
-
-开发库没有 service_auth 模式时，可设为 zg / service_account 之类的独立表，
-避免与业务表 zg.account 混用。
+独立认证表供联调和初始化脚本使用，可通过 AUTH_SCHEMA 和 AUTH_TABLE
+覆盖表名及模式。业务账号表的适配由 accounts 模块处理。
 """
 
 import os
@@ -17,6 +13,8 @@ from sqlalchemy.dialects.postgresql import ARRAY
 AUTH_SCHEMA = os.environ.get("AUTH_SCHEMA", "service_auth")
 AUTH_TABLE = os.environ.get("AUTH_TABLE", "account")
 ROLES = ("student", "ta", "mgmt")
+
+# 独立认证表要求角色数组至少含一项，并限制元素的取值范围。
 account_table = sa.Table(
     AUTH_TABLE,
     sa.MetaData(),
@@ -41,6 +39,12 @@ def database_engine(url: str) -> Engine:
 
     Args:
         url: PostgreSQL 连接地址，允许省略 psycopg 驱动名。
+
+    Returns:
+        PostgreSQL 引擎；创建引擎时不会打开实际数据库连接。
+
+    Raises:
+        ValueError: 连接地址指定了不受支持的数据库或驱动。
     """
     parsed = make_url(url)
     if parsed.drivername not in {"postgresql", "postgresql+psycopg"}:

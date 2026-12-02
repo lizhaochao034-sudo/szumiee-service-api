@@ -1,12 +1,9 @@
-"""学习进度接口（学生本人视角）。
+"""查询和更新当前学员的学习进度。
 
-数据来源：
-  zg.course / zg.chapter / zg.task   培养目录
-  zg.enrollment                      学员选课（决定能看到哪些课）
-  zg.task_progress                   学员 × 任务的完成状态（本接口写入）
-  zg.chapter_revision                学员 × 章节的版本号（并发控制）
+zg.enrollment 决定培养目录的可见范围；zg.task_progress 记录任务完成状态，
+zg.chapter_revision 为写入时的版本校验提供依据。
 
-进度算法与前端一致：章 = 已完成任务/任务总数；课程 = 各章均值；等级 = 各课程均值。
+章节进度按全部任务的完成比例计算，课程取各章节进度的均值，等级取各课程进度的均值。
 """
 
 from __future__ import annotations
@@ -22,6 +19,8 @@ from app.core import accounts
 from app.core.security import read_token
 
 SCHEMA = os.environ.get("BUSINESS_SCHEMA", "zg")
+
+# 同时兼容目录中已有的中文等级名称和英文键。
 LEVELS = (("basic", "初阶"), ("mid", "中阶"), ("high", "高阶"), ("top", "卓越"))
 LEVEL_ALIASES = {
     "初阶": "basic", "basic": "basic",
@@ -34,7 +33,14 @@ router = APIRouter(prefix="/api/v1/me/learning-progress", tags=["learning-progre
 
 
 def round_half_up(value: float) -> int:
-    """四舍五入（Python 内建 round 是银行家舍入）。"""
+    """对进度数值四舍五入，避免内置 round 在中点取最近偶数。
+
+    Args:
+        value: 尚未取整的进度百分比。
+
+    Returns:
+        取整后的百分比，恰好相差 0.5 时向上取整。
+    """
     return int(floor(value + 0.5))
 
 
@@ -46,19 +52,32 @@ class CompletionBody(BaseModel):
 
 
 def unauthorised() -> HTTPException:
-    """未登录统一 401。"""
+    """构造统一的未登录异常，由调用方抛出。"""
     return HTTPException(status_code=401, detail="请先登录")
 
 
 def current_account(request: Request) -> str:
-    """从会话 Cookie 取当前学员 ID，并校验库内会话仍有效。"""
+    """验证 Cookie 签名和库内会话，确认当前学员身份。
+
+    Args:
+        request: 携带会话 Cookie 和应用运行配置的请求。
+
+    Returns:
+        库内会话对应的账号 ID，表示为字符串。
+
+    Raises:
+        HTTPException: 令牌无效或库内会话不匹配时返回 401；
+            数据库未配置、签名密钥缺失或过短，或查询会话失败时返回 503。
+    """
     settings = request.app.state.settings
     secret = settings.jwt_secret.get_secret_value() if settings.jwt_secret else ""
     if settings.database_url is None or len(secret.encode("utf-8")) < 32:
         raise HTTPException(status_code=503, detail="服务暂不可用")
+
     claims = read_token(request.cookies.get("service_session", ""), secret)
     if claims is None:
         raise unauthorised()
+
     account_id, session_id = claims
     table = accounts.table()
     engine = accounts.engine_for(settings)
@@ -73,7 +92,15 @@ def current_account(request: Request) -> str:
 
 
 def _catalogue(connection, account_id: str) -> list[dict]:
-    """读出该学员已选课程及其章节、任务、完成状态与版本。"""
+    """组装学员已选课程的目录和章节进度。
+
+    Args:
+        connection: 查询目录和学员进度的数据库连接。
+        account_id: 用于限定选课范围和进度归属的学员账号 ID。
+
+    Returns:
+        按课程名称排序的记录列表，包含课程资料、大作业和带版本号的章节进度。
+    """
     courses = connection.execute(sa.text(f"""
         select c.course_id, c.name, c.level,
                t.name as teacher_name, a.name as ta_name,
@@ -85,6 +112,7 @@ def _catalogue(connection, account_id: str) -> list[dict]:
         where e.account_id = :aid
         order by c.name
     """), {"aid": account_id}).mappings().all()
+
     result = []
     for course in courses:
         chapters = connection.execute(sa.text(f"""
@@ -99,6 +127,7 @@ def _catalogue(connection, account_id: str) -> list[dict]:
         homework = connection.execute(sa.text(f"""
             select name, status from {SCHEMA}.assignment where course_id = :cid limit 1
         """), {"cid": course["course_id"]}).mappings().first()
+
         chapter_items = []
         for chapter in chapters:
             tasks = connection.execute(sa.text(f"""
@@ -116,6 +145,8 @@ def _catalogue(connection, account_id: str) -> list[dict]:
                 select version from {SCHEMA}.chapter_revision
                 where account_id = :aid and course_id = :cid and chapter_id = :hid
             """), {"aid": account_id, "cid": course["course_id"], "hid": chapter["chapter_id"]})
+
+            # 当前口径按整章任务计算，不按 counts_toward_progress 过滤。
             task_items = [
                 {
                     "id": task["task_id"],
@@ -128,6 +159,8 @@ def _catalogue(connection, account_id: str) -> list[dict]:
             done_count = sum(1 for task in task_items if task["done"])
             total = len(task_items)
             percent = round_half_up(done_count / total * 100) if total else 0
+
+            # 没有独立小节数据，仍保留前端约定的 sections 层级。
             chapter_items.append({
                 "id": chapter["chapter_id"],
                 "name": chapter["name"],
@@ -144,6 +177,7 @@ def _catalogue(connection, account_id: str) -> list[dict]:
                 "progressPercent": percent,
                 "_course_id": course["course_id"],
             })
+
         result.append({
             "id": course["course_id"],
             "name": course["name"],
@@ -163,13 +197,23 @@ def _catalogue(connection, account_id: str) -> list[dict]:
 
 
 def _build(connection, account_id: str) -> dict:
-    """按等级聚合课程，返回接口契约要求的层级结构。"""
+    """按固定等级分组并聚合各层进度。
+
+    Args:
+        connection: 读取目录和进度的数据库连接；写接口传入当前事务的连接。
+        account_id: 学员账号 ID。
+
+    Returns:
+        含全部等级的进度字典；没有课程的等级也保留，进度为 0。
+    """
     courses = _catalogue(connection, account_id)
     buckets: dict[str, list[dict]] = {key: [] for key, _ in LEVELS}
     for course in courses:
         key = LEVEL_ALIASES.get(course["level"], "basic")
         chapters = course.pop("chapters")
         percent = round_half_up(sum(c["progressPercent"] for c in chapters) / len(chapters)) if chapters else 0
+
+        # 章节已嵌套在所属课程下，不对外返回内部课程键。
         for chapter in chapters:
             chapter.pop("_course_id", None)
         buckets[key].append({
@@ -182,6 +226,7 @@ def _build(connection, account_id: str) -> dict:
             "progressPercent": percent,
             "chapters": chapters,
         })
+
     levels = []
     for key, name in LEVELS:
         items = buckets[key]
@@ -200,6 +245,7 @@ def _build(connection, account_id: str) -> dict:
 def read_progress(request: Request) -> dict:
     """返回当前学员的完整学习进度快照。"""
     account_id = current_account(request)
+
     settings = request.app.state.settings
     engine = accounts.engine_for(settings)
     with engine.connect() as connection:
@@ -207,7 +253,15 @@ def read_progress(request: Request) -> dict:
 
 
 def _level_of(connection, course_id: str) -> str:
-    """课程所属等级键。"""
+    """查询课程并将等级归一为接口使用的键。
+
+    Args:
+        connection: 查询课程的数据库连接。
+        course_id: 课程 ID。
+
+    Returns:
+        归一后的等级键；课程不存在或等级无法识别时使用 basic。
+    """
     level = connection.scalar(sa.text(
         f"select level from {SCHEMA}.course where course_id = :cid"
     ), {"cid": course_id})
@@ -215,7 +269,20 @@ def _level_of(connection, course_id: str) -> str:
 
 
 def _chapter_result(connection, account_id: str, course_id: str, chapter_id: str) -> dict:
-    """单章的最新状态 + 课程/等级摘要，供写接口回包。"""
+    """复用完整进度的统计口径，生成写接口的响应。
+
+    Args:
+        connection: 当前写入事务的数据库连接，用于读取本次更新后的进度。
+        account_id: 学员账号 ID。
+        course_id: 目标章节所属的课程 ID。
+        chapter_id: 要返回最新进度的章节 ID。
+
+    Returns:
+        目标章节的完整状态及其所属课程、等级的进度摘要。
+
+    Raises:
+        HTTPException: 学员的可见目录中没有匹配的章节时返回 404。
+    """
     payload = _build(connection, account_id)
     for level in payload["levels"]:
         for course in level["courses"]:
@@ -233,7 +300,16 @@ def _chapter_result(connection, account_id: str, course_id: str, chapter_id: str
 
 
 def _set_tasks(connection, account_id: str, course_id: str, chapter_id: str, task_ids: list[str], done: bool) -> None:
-    """批量写入任务完成状态。"""
+    """在调用方的事务中写入一组任务的完成状态。
+
+    Args:
+        connection: 当前写入事务的数据库连接。
+        account_id: 学员账号 ID。
+        course_id: 任务所属的课程 ID。
+        chapter_id: 任务所属的章节 ID。
+        task_ids: 同一章节内要更新的任务 ID 列表。
+        done: 这些任务要设置成的完成状态。
+    """
     for task_id in task_ids:
         connection.execute(sa.text(f"""
             insert into {SCHEMA}.task_progress (account_id, course_id, chapter_id, task_id, done, updated_at)
@@ -244,7 +320,17 @@ def _set_tasks(connection, account_id: str, course_id: str, chapter_id: str, tas
 
 
 def _bump_version(connection, account_id: str, course_id: str, chapter_id: str) -> int:
-    """章节版本 +1 并返回新值。"""
+    """随任务进度更新推进学员的章节版本。
+
+    Args:
+        connection: 与任务写入共用的事务连接。
+        account_id: 学员账号 ID。
+        course_id: 章节所属的课程 ID。
+        chapter_id: 要更新版本的章节 ID。
+
+    Returns:
+        新版本号；初次写入为 1，后续在原版本号上加 1。
+    """
     return connection.scalar(sa.text(f"""
         insert into {SCHEMA}.chapter_revision (account_id, course_id, chapter_id, version)
         values (:aid, :cid, :hid, 1)
@@ -255,7 +341,17 @@ def _bump_version(connection, account_id: str, course_id: str, chapter_id: str) 
 
 
 def _version(connection, account_id: str, course_id: str, chapter_id: str) -> int:
-    """当前章节版本，不存在视为 0。"""
+    """读取该学员的章节版本，供写入前比对。
+
+    Args:
+        connection: 查询版本的数据库连接。
+        account_id: 学员账号 ID。
+        course_id: 章节所属的课程 ID。
+        chapter_id: 要查询版本的章节 ID。
+
+    Returns:
+        当前版本号；未创建版本记录时为 0。
+    """
     value = connection.scalar(sa.text(f"""
         select version from {SCHEMA}.chapter_revision
         where account_id = :aid and course_id = :cid and chapter_id = :hid
@@ -264,7 +360,7 @@ def _version(connection, account_id: str, course_id: str, chapter_id: str) -> in
 
 
 def _tasks_of(connection, course_id: str, chapter_id: str) -> list[dict]:
-    """章节下的全部任务（本轮所有任务均计入进度）。"""
+    """列出本章的全部任务，与进度统计使用相同范围。"""
     return [dict(row) for row in connection.execute(sa.text(f"""
         select task_id, name from {SCHEMA}.task
         where course_id = :cid and chapter_id = :hid order by pos
@@ -272,7 +368,7 @@ def _tasks_of(connection, course_id: str, chapter_id: str) -> list[dict]:
 
 
 def _done_ids(connection, account_id: str, course_id: str, chapter_id: str) -> set[str]:
-    """该学员在此章已完成的任务集合。"""
+    """返回按学员、课程和章节限定的已完成任务 ID 集合。"""
     rows = connection.execute(sa.text(f"""
         select task_id from {SCHEMA}.task_progress
         where account_id = :aid and course_id = :cid and chapter_id = :hid and done
@@ -281,7 +377,19 @@ def _done_ids(connection, account_id: str, course_id: str, chapter_id: str) -> s
 
 
 def _course_of_chapter(connection, chapter_id: str, account_id: str) -> str:
-    """校验章节属于该学员已选课程，返回课程 ID。"""
+    """通过学员的选课记录确认章节可见。
+
+    Args:
+        connection: 查询选课记录和章节的数据库连接。
+        chapter_id: 要校验的章节 ID。
+        account_id: 学员账号 ID。
+
+    Returns:
+        章节所属课程的字符串 ID。
+
+    Raises:
+        HTTPException: 章节不存在或学员未选该课程时统一返回 404。
+    """
     course_id = connection.scalar(sa.text(f"""
         select h.course_id from {SCHEMA}.chapter h
         join {SCHEMA}.enrollment e on e.course_id = h.course_id and e.account_id = :aid
@@ -302,14 +410,18 @@ def set_chapter(chapter_id: str, body: CompletionBody, request: Request, respons
         tasks = _tasks_of(connection, course_id, chapter_id)
         if not tasks:
             raise HTTPException(status_code=422, detail="本章没有任务")
+
         ids = [task["task_id"] for task in tasks]
         done_ids = _done_ids(connection, account_id, course_id, chapter_id)
         current = len(done_ids) == len(ids)
+
+        # 按整章是否全部完成来判断；未全完成且请求取消时不清除部分勾选。
         if current != body.completed:
             if _version(connection, account_id, course_id, chapter_id) != body.expectedVersion:
                 raise HTTPException(status_code=409, detail="章节进度已变化")
             _set_tasks(connection, account_id, course_id, chapter_id, ids, body.completed)
             _bump_version(connection, account_id, course_id, chapter_id)
+
         response.headers["Cache-Control"] = "no-store"
         return _chapter_result(connection, account_id, course_id, chapter_id)
 
@@ -324,11 +436,14 @@ def set_task(chapter_id: str, task_id: str, body: CompletionBody, request: Reque
         tasks = {task["task_id"] for task in _tasks_of(connection, course_id, chapter_id)}
         if task_id not in tasks:
             raise HTTPException(status_code=404, detail="任务不存在")
+
+        # 目标状态已达成时直接返回进度，不让旧版本号拒绝重复操作。
         done_ids = _done_ids(connection, account_id, course_id, chapter_id)
         if (task_id in done_ids) != body.completed:
             if _version(connection, account_id, course_id, chapter_id) != body.expectedVersion:
                 raise HTTPException(status_code=409, detail="章节进度已变化")
             _set_tasks(connection, account_id, course_id, chapter_id, [task_id], body.completed)
             _bump_version(connection, account_id, course_id, chapter_id)
+
         response.headers["Cache-Control"] = "no-store"
         return _chapter_result(connection, account_id, course_id, chapter_id)

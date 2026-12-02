@@ -115,6 +115,13 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `migrations/` | Alembic 迁移（`0002` 为学习进度结构） |
 | `scripts/` | 建联调账号、补表结构 |
 
+## Python 注释约定
+
+- 自维护的 Python 文件以中文模块文档字符串说明用途；有必要时补充职责边界。改动历史由 Git 记录。
+- 对公开接口和不直观的函数，按需用 Google 风格的 `Args:`、`Returns:`、`Raises:` 说明调用约束；类可用 `Attributes:`。不重复类型注解已说明的信息。
+- 用空行和少量标题组织功能块；行注释解释原因、边界或有意保留的行为，不逐行复述代码。
+- 路由和请求／响应模型的文档字符串可能进入 OpenAPI；用于命令行帮助的文档字符串也是公开文案。仅整理内部注释时，保留这些对外说明。
+
 ## 部署
 
 见 [DEPLOY.md](DEPLOY.md)。设计取舍见 [DESIGN.md](DESIGN.md)。
