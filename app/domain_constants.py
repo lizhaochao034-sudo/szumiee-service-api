@@ -1,6 +1,7 @@
 """定义课程阶段、工程师认定等级和培养服务平台账号角色。
 
-保留现有接口及字段表取值；模块末尾的职位和页面展示档位仅为
+共享枚举和展示称谓在本模块维护，字段表引用相应枚举，不重复维护名称。
+现有接口和存储取值保持兼容。模块末尾的职位和页面展示档位仅为
 2026-12-01 会议草案，不作为接口、数据库字段或授权规则。
 """
 
@@ -27,15 +28,24 @@ COURSE_STAGE_LABELS = MappingProxyType({
 })
 
 
-# 工程师等级：认定的是人，而不是课程；取值沿用 certification 字段表。
+# 工程师认定：等级值兼容现有字段，展示称谓单独维护。
 @unique
 class EngineerLevel(str, Enum):
-    """表示工程师等级认定的申请或授予等级。"""
+    """表示工程师等级认定的字段值，不是课程阶段或展示称谓。"""
 
     BASIC = "初阶"
     MID = "中阶"
     HIGH = "高阶"
     TOP = "卓越"
+
+
+# 只记录工程师称谓，不拼入页面标题的「认证」或「（准产品）」等说明。
+ENGINEER_LEVEL_TITLES = MappingProxyType({
+    EngineerLevel.BASIC: "初级工程师",
+    EngineerLevel.MID: "中级工程师",
+    EngineerLevel.HIGH: "高级工程师",
+    EngineerLevel.TOP: "卓越工程师",
+})
 
 
 # 账号角色：保留现有 roles 数组的成员值，不改变当前角色选取方式。
