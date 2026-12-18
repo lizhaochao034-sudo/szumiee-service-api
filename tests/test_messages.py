@@ -111,16 +111,24 @@ class MessageTests(unittest.TestCase):
             })))),
             Mock(rowcount=1),
             Mock(rowcount=1),
+            Mock(rowcount=1),
         ]
 
         detail = AccountInboxStore().detail(connection, 'mine', 'message-a')
         self.assertEqual((detail.accountId, detail.content, detail.item.id), ('mine', '正文', 'message-a'))
         AccountInboxStore().mark_read(connection, 'mine', 'message-a')
+        AccountInboxStore().mark_read(connection, 'mine', None)
         AccountInboxStore().remove(connection, 'mine', 'message-a')
 
         for query, params in [call.args for call in connection.execute.call_args_list]:
             self.assertEqual(params['aid'], 'mine')
         self.assertIn('received.message_id = :mid', str(connection.execute.call_args_list[0].args[0]))
+        single_read_query, single_read_params = connection.execute.call_args_list[1].args
+        self.assertIn('message_id = :mid', str(single_read_query))
+        self.assertEqual(single_read_params, {'aid': 'mine', 'mid': 'message-a'})
+        all_read_query, all_read_params = connection.execute.call_args_list[2].args
+        self.assertNotIn(':mid', str(all_read_query))
+        self.assertEqual(all_read_params, {'aid': 'mine'})
         self.assertIn('set is_deleted = true', str(connection.execute.call_args_list[-1].args[0]))
 
     def test_database_inbox_missing_private_copy_is_not_found(self):

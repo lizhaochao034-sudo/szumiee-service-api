@@ -113,12 +113,22 @@ class AccountInboxStore:
 
     def mark_read(self, connection, account: str, identifier: str | None) -> None:
         """将本人一条或当前全部有效收件设为已读。"""
-        result = connection.execute(sa.text(f"""
-            update {BUSINESS_SCHEMA}.received_message
-            set is_read = true
-            where account_id = :aid and is_deleted is false
-              and (:mid is null or message_id = :mid)
-        """), {"aid": account, "mid": identifier})
+        if identifier is None:
+            query = f"""
+                update {BUSINESS_SCHEMA}.received_message
+                set is_read = true
+                where account_id = :aid and is_deleted is false
+            """
+            params = {"aid": account}
+        else:
+            query = f"""
+                update {BUSINESS_SCHEMA}.received_message
+                set is_read = true
+                where account_id = :aid and is_deleted is false and message_id = :mid
+            """
+            params = {"aid": account, "mid": identifier}
+
+        result = connection.execute(sa.text(query), params)
         if identifier is not None and result.rowcount == 0:
             raise HTTPException(404, "消息不存在")
 

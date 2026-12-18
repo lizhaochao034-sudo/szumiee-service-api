@@ -34,7 +34,7 @@ def export_schema() -> str:
     """隔离其他未定型接口，使前端 SDK 只发布本批契约。"""
     application = FastAPI(
         title='培养服务平台 · 学习进度、职责名单、大作业、部长学生情况、等级认定、规划、待办、消息、档案、成就与历史会话',
-        version='0.4.61',
+        version='0.4.62',
     )
     application.include_router(learning_router)
     application.include_router(staff_router)

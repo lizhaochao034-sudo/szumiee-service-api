@@ -344,6 +344,7 @@ class AccountApplicationReader:
                    exists (
                        select 1 from {SCHEMA}.account_certifications granted
                        where granted.account_id = c.student_id
+                         and granted.certification_id = c.certification_id
                          and granted.level = c.level
                          and granted.granted is true
                    ) as granted
@@ -384,11 +385,12 @@ def _current_application(row: sa.RowMapping) -> CurrentApplication:
     """将数据库时间戳及办理字段映射为对外状态，不补造缺失时间。"""
     source_level = str(row["level"])
     level = LEVEL_ALIASES.get(source_level)
-    if row["granted"] is True:
+    if row["status"] == "granted" and row["granted"] is True:
         result = "granted"
-    elif row["status"] == "submitted" and row["minister_at"] is None:
+    elif row["status"] == "submitted" and row["granted"] is not True and row["minister_at"] is None:
         result = "pendingMinister"
-    elif row["status"] == "submitted" and row["minister_at"] is not None and row["admin_at"] is None:
+    elif (row["status"] == "submitted" and row["granted"] is not True
+          and row["minister_at"] is not None and row["admin_at"] is None):
         result = "pendingAdmin"
     else:
         result = "unknown"

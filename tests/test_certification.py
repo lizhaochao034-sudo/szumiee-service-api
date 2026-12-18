@@ -85,7 +85,11 @@ class ApplicationTests(TestCase):
             ({'id': 'forwarded', 'level': 'mid', 'submitted_at': submitted, 'status': 'submitted',
               'minister_at': submitted, 'admin_at': None, 'granted': False}, 'mid', 'pendingAdmin'),
             ({'id': 'approved', 'level': 'basic', 'submitted_at': submitted, 'status': 'submitted',
+              'minister_at': submitted, 'admin_at': submitted, 'granted': True}, 'basic', 'unknown'),
+            ({'id': 'granted', 'level': 'basic', 'submitted_at': submitted, 'status': 'granted',
               'minister_at': submitted, 'admin_at': submitted, 'granted': True}, 'basic', 'granted'),
+            ({'id': 'other-level-grant', 'level': 'basic', 'submitted_at': submitted, 'status': 'submitted',
+              'minister_at': None, 'admin_at': None, 'granted': False}, 'basic', 'pendingMinister'),
             ({'id': 'returned', 'level': 'mystery', 'submitted_at': None, 'status': 'rejected',
               'minister_at': None, 'admin_at': None, 'granted': False}, None, 'unknown'),
         ]
@@ -105,6 +109,9 @@ class ApplicationTests(TestCase):
 
         self.assertEqual([(item.level, item.status) for item in result], [('basic', 'pendingMinister')])
         self.assertEqual(self.connection.execute.call_args.args[1], {'aid': 'mine'})
+        self.assertIn('granted.certification_id = c.certification_id', str(
+            self.connection.execute.call_args.args[0]
+        ))
 
     def test_database_application_reader_has_no_effect_for_missing_records(self):
         """本人没有等级申请时返回可核实的空记录。"""
