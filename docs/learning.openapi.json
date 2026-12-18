@@ -5643,7 +5643,7 @@
   },
   "info": {
     "title": "培养服务平台 · 学习进度、职责名单、大作业、部长学生情况、等级认定、规划、待办、消息、档案、成就与历史会话",
-    "version": "0.4.59"
+    "version": "0.4.60"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -7241,7 +7241,7 @@
     },
     "/api/v1/me/learning-progress/staff/{scope}/roster": {
       "get": {
-        "description": "核对当前职责后读取名单，助教只匹配本人分配的同一门课。",
+        "description": "按登录人的当前助教或部长职责读取有选课的学员名单。",
         "operationId": "readStaffRoster",
         "parameters": [
           {

@@ -90,6 +90,7 @@ class StaffRosterTests(unittest.IsolatedAsyncioTestCase):
                 "create table account (account_id text primary key, name text, private text)",
                 "create table enrollment (account_id text, course_id text)",
                 "create table current_tutors (student_account_id text, course_id text, tutor_account_id text)",
+                "create table current_staff_scope (staff_account_id text, member_account_id text, scope text, course_id text)",
                 "insert into account values ('sample-a','甲','隐藏'), ('sample-b','乙','隐藏'), ('other','丙','隐藏')",
                 "insert into enrollment values ('sample-a','c1'), ('sample-a','c2'), ('sample-b','c1')",
             ):
@@ -114,19 +115,39 @@ class StaffRosterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(body)["menu_scopes"], ["student"])
             cookie = headers[b"set-cookie"].decode().split(";", 1)[0]
             cases = (
-                ("student", ["student"], [], None, None),
-                ("ta-empty", ["ta"], [], [], None),
-                ("ta-assigned", ["ta"], [("sample-a", "c1"), ("sample-a", "c2")], ["sample-a"], None),
-                ("dual", ["mgmt", "department_head", "ta"], [("sample-b", "c1")], ["sample-b"], ["sample-a", "sample-b"]),
-                ("after-ta", ["mgmt"], [("sample-b", "c1")], None, ["sample-a", "sample-b"]),
+                ("student", ["student"], [], [], None, None),
+                ("ta-empty", ["ta"], [], [], [], None),
+                ("ta-assigned", ["ta"], [("sample-a", "c1"), ("sample-a", "c2")], [], ["sample-a"], None),
+                ("head-empty", ["mgmt"], [], [], None, []),
+                ("head-other-scope", ["mgmt"], [], [
+                    ("sample-tutor", "sample-a", "advisor", None),
+                ], None, []),
+                ("head-other-manager", ["mgmt"], [], [
+                    ("someone-else", "sample-a", "department_head", None),
+                ], None, []),
+                ("head-assigned-deduplicated", ["mgmt"], [], [
+                    ("sample-tutor", "sample-a", "department_head", None),
+                    ("sample-tutor", "sample-a", "department_head", None),
+                    ("sample-tutor", "sample-b", "department_head", None),
+                    ("sample-tutor", "other", "department_head", None),
+                ], None, ["sample-a", "sample-b"]),
+                ("dual", ["mgmt", "department_head", "ta"], [("sample-b", "c1")], [
+                    ("sample-tutor", "sample-a", "department_head", None),
+                    ("sample-tutor", "sample-b", "department_head", None),
+                ], ["sample-b"], ["sample-a", "sample-b"]),
+                ("after-ta-revoked", ["mgmt"], [("sample-b", "c1")], [
+                    ("sample-tutor", "sample-a", "department_head", None),
+                    ("sample-tutor", "sample-b", "department_head", None),
+                ], None, ["sample-a", "sample-b"]),
             )
             names = {"sample-a": "甲", "sample-b": "乙"}
             prefix = "/api/v1/me/learning-progress/staff"
-            for case, roles, assignments, ta, head in cases:
+            for case, roles, assignments, head_assignments, ta, head in cases:
                 with self.subTest(case=case):
                     row["roles"] = roles
                     with engine.begin() as connection:
                         connection.exec_driver_sql("delete from current_tutors")
+                        connection.exec_driver_sql("delete from current_staff_scope")
                         connection.exec_driver_sql(
                             "insert into current_tutors values (?, ?, ?)",
                             [
@@ -136,6 +157,11 @@ class StaffRosterTests(unittest.IsolatedAsyncioTestCase):
                                 *((member, course, row["account_id"]) for member, course in assignments),
                             ],
                         )
+                        if head_assignments:
+                            connection.exec_driver_sql(
+                                "insert into current_staff_scope values (?, ?, ?, ?)",
+                                head_assignments,
+                            )
                     status, _, body = await self.request("/api/auth/me", cookie=cookie)
                     self.assertEqual(status, 200)
                     scopes = ["student"] + (["ta"] if ta is not None else [])

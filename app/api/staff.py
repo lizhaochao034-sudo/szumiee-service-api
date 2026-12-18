@@ -31,31 +31,46 @@ class Roster(BaseModel):
 
 @router.get("/{scope}/roster", operation_id="readStaffRoster")
 def roster(scope: str, request: Request, user: Identity = Depends(me)) -> Roster:
-    """核对当前职责后读取名单，助教只匹配本人分配的同一门课。"""
+    """按登录人的当前助教或部长职责读取有选课的学员名单。"""
     if scope not in ("ta", "department_head") or scope not in user.menu_scopes:
         raise HTTPException(status_code=403, detail="没有此项职务权限")
     if request.query_params:
         raise HTTPException(status_code=422, detail="基础名单不接受查询参数")
 
-    query = f"""
-        select a.account_id as id, a.name
-        from {BUSINESS_SCHEMA}.account a
-        where exists (
-            select 1 from {BUSINESS_SCHEMA}.enrollment e
-            where e.account_id = a.account_id
-    """
     params = {}
     if scope == "ta":
-        query += f"""
-            and exists (
-                select 1 from {BUSINESS_SCHEMA}.current_tutors ct
-                where ct.student_account_id = e.account_id
-                  and ct.course_id = e.course_id
-                  and ct.tutor_account_id = :tutor_id
+        assignment_filter = f"""
+            exists (
+                select 1
+                from {BUSINESS_SCHEMA}.current_tutors ct
+                join {BUSINESS_SCHEMA}.enrollment e
+                  on e.account_id = ct.student_account_id
+                 and e.course_id = ct.course_id
+                where ct.student_account_id = a.account_id
+                  and ct.tutor_account_id = :staff_id
             )
         """
-        params["tutor_id"] = user.id
-    query += ") order by a.account_id"
+        params["staff_id"] = user.id
+    else:
+        assignment_filter = f"""
+            exists (
+                select 1
+                from {BUSINESS_SCHEMA}.current_staff_scope css
+                join {BUSINESS_SCHEMA}.enrollment e
+                  on e.account_id = css.member_account_id
+                where css.member_account_id = a.account_id
+                  and css.staff_account_id = :staff_id
+                  and css.scope = 'department_head'
+            )
+        """
+        params["staff_id"] = user.id
+
+    query = f"""
+        select distinct a.account_id as id, a.name
+        from {BUSINESS_SCHEMA}.account a
+        where {assignment_filter}
+        order by a.account_id
+    """
 
     _, engine, _, _ = auth_settings(request)
     try:
