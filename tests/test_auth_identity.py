@@ -24,6 +24,16 @@ class AuthIdentityTests(unittest.TestCase):
         self.assertEqual(result.role, "ta")
         self.assertEqual(result.menu_scopes, ["student", "ta"])
 
+    def test_chinese_ta_tag_adds_ta_scope(self):
+        result = identity({
+            "account_id": "ta",
+            "name": "助教",
+            "roles": [" 助教 "],
+        })
+
+        self.assertEqual(result.role, "ta")
+        self.assertEqual(result.menu_scopes, ["student", "ta"])
+
     def test_head_tag_keeps_personal_learning(self):
         result = identity({
             "account_id": "head",
@@ -34,15 +44,35 @@ class AuthIdentityTests(unittest.TestCase):
         self.assertEqual(result.role, "department_head")
         self.assertEqual(result.menu_scopes, ["student", "department_head"])
 
+    def test_chinese_minister_tag_adds_department_head_scope(self):
+        result = identity({
+            "account_id": "head",
+            "name": "部长",
+            "roles": ["部长"],
+        })
+
+        self.assertEqual(result.role, "department_head")
+        self.assertEqual(result.menu_scopes, ["student", "department_head"])
+
     def test_multiple_tags_are_additive_without_duplicates(self):
         result = identity({
             "account_id": "dual",
             "name": "兼任成员",
-            "roles": ["student", "ta", "mgmt", "ta", "department_head"],
+            "roles": ["学员", "ta", "mgmt", "助教", "部长"],
         })
 
         self.assertEqual(result.role, "student")
         self.assertEqual(result.menu_scopes, ["student", "ta", "department_head"])
+
+    def test_unknown_roles_do_not_grant_staff_scopes(self):
+        result = identity({
+            "account_id": "unknown",
+            "name": "未知权限",
+            "roles": ["administrator", "管理员"],
+        })
+
+        self.assertEqual(result.role, "student")
+        self.assertEqual(result.menu_scopes, ["student"])
 
     def test_removed_tags_override_existing_assignments(self):
         result = identity({

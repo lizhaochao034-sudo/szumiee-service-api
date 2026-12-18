@@ -82,6 +82,17 @@ class Identity(BaseModel):
     menu_scopes: list[str]
 
 
+ROLE_TAGS = {
+    "student": "student",
+    "学员": "student",
+    "ta": "ta",
+    "助教": "ta",
+    "department_head": "department_head",
+    "部长": "department_head",
+    "mgmt": "mgmt",
+}
+
+
 def unavailable() -> HTTPException:
     """构造统一的服务不可用异常，由调用方抛出。"""
     return HTTPException(status_code=503, detail="服务暂不可用")
@@ -154,12 +165,20 @@ def identity(row) -> Identity:
         学员入口始终保留，仅按 roles 标签追加工作台，不由任职或带课记录授权。
     """
     roles = row["roles"] or []
+    normalized_roles = [
+        ROLE_TAGS.get(tag.strip().casefold())
+        for tag in roles
+        if isinstance(tag, str)
+    ]
     menu_scopes = ["student"]
-    if "ta" in roles:
+    if "ta" in normalized_roles:
         menu_scopes.append("ta")
-    if "department_head" in roles or "mgmt" in roles:
+    if "department_head" in normalized_roles or "mgmt" in normalized_roles:
         menu_scopes.append("department_head")
-    role = next((tag for tag in roles if tag in menu_scopes or tag == "mgmt"), "student")
+    role = next(
+        (tag for tag in normalized_roles if tag in menu_scopes or tag == "mgmt"),
+        "student",
+    )
     return Identity(
         id=str(row["account_id"]),
         name=row["name"],
