@@ -32,8 +32,9 @@ from app.api.students import router as students_router
 from app.api.reminders import router as reminders_router
 from app.api.todos import router as todos_router
 from app.core.config import Settings
-from app.core.accounts import AUTH_MODE
+from app.core.accounts import AUTH_MODE, engine_for
 from app.api.profile import AccountProfileStore
+from app.api.database_material_store import DatabaseMaterialStore
 
 # 加载一次运行配置，并通过应用状态交给请求处理函数。
 settings = Settings()
@@ -46,6 +47,8 @@ if AUTH_MODE == 'account':
     app.state.profile_store = AccountProfileStore()
     app.state.application_reader = AccountApplicationReader()
     app.state.inbox_store = AccountInboxStore()
+    if settings.material_storage_enabled:
+        app.state.material_store = DatabaseMaterialStore(lambda: engine_for(settings))
 app.include_router(auth_router)
 app.include_router(learning_router)
 app.include_router(plans_router)

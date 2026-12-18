@@ -7,9 +7,10 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from hashlib import sha256
 from typing import Literal
+from urllib.parse import quote
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.auth import AuthRoute, Identity, auth_settings, check_origin, me, unavailable
@@ -17,7 +18,7 @@ from app.api.homework import SaveDraft, check_submission_ready
 from app.api.learning import SCHEMA, _lock_progress
 from app.api.learning_models import ProgressError
 from app.core.roles import role_match_sql
-from app.api.materials import Assignment
+from app.api.materials import Assignment, FileType, MaterialStore, material_response
 
 router = APIRouter(
     prefix='/api/v1/ta/homework-submissions', tags=['homework-review'], route_class=AuthRoute,
@@ -369,7 +370,7 @@ def read_detail(id: str, request: Request, reviewerId: str = Query(min_length=1)
 def access_material(id: str, kind: Literal['ppt', 'video', 'repo'], request: Request,
                     reviewerId: str = Query(min_length=1), user: Identity = Depends(me),
                     status: QueueStatus = 'review') -> MaterialAccess:
-    """按当前负责范围和本轮原件取得临时下载地址或仓库地址。"""
+    """按当前负责范围返回稳定的同源下载路由或仓库地址。"""
     with _transaction(request, user, reviewerId) as connection:
         row, owner = _pending(connection, user.id, id, status=status)
         if kind == 'repo':
@@ -379,10 +380,42 @@ def access_material(id: str, kind: Literal['ppt', 'video', 'repo'], request: Req
             if store is None:
                 raise unavailable()
             key = row[f'{kind}_oss_key']
-            url = store.download_url(owner, kind, key) if key else None
+            if key and getattr(store, 'supports_authenticated_streaming', False):
+                url = (f'/api/v1/ta/homework-submissions/{quote(id, safe="")}/materials/{kind}/content'
+                       f'?reviewerId={quote(user.id, safe="")}&status={status}')
+            else:
+                url = store.download_url(owner, kind, key) if key else None
         if not url:
             raise HTTPException(409, '材料暂不可用，请刷新队列')
         return MaterialAccess(url=url)
+
+
+@router.get(
+    '/{id}/materials/{kind}/content', operation_id='downloadReviewMaterial',
+    response_class=Response,
+    responses={
+        200: {
+            'description': '经当前评审职责与业务状态核验后的数据库原件流',
+            'content': {'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}},
+        },
+        404: {'model': ProgressError},
+        409: {'model': ProgressError},
+    },
+)
+def download_review_material(id: str, kind: FileType, request: Request,
+                             reviewerId: str = Query(min_length=1), user: Identity = Depends(me),
+                             status: QueueStatus = 'review') -> Response:
+    """重新核验当前评审范围后，分块返回获准查看的当轮材料。"""
+    with _transaction(request, user, reviewerId) as connection:
+        row, owner = _pending(connection, user.id, id, status=status)
+        key = row[f'{kind}_oss_key']
+        store: MaterialStore | None = getattr(request.app.state, 'material_store', None)
+        if store is None or not getattr(store, 'supports_authenticated_streaming', False) or not key:
+            raise HTTPException(409, '材料暂不可用，请刷新队列')
+        material = store.open(owner, kind, key)
+        if material is None or material.file_name != row[f'{kind}_original_name']:
+            raise HTTPException(409, '材料暂不可用，请刷新队列')
+        return material_response(material)
 
 
 @router.post('/{id}/review', operation_id='reviewHomework')

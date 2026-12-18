@@ -31,6 +31,7 @@ class Settings(LocalSettings):
     jwt_secret: SecretStr | None = None
     auth_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     cookie_secure: bool = False
+    material_storage_enabled: bool = False
 
 
 class MigrationSettings(LocalSettings):

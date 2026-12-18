@@ -11,8 +11,8 @@ FastAPI + SQLAlchemy + PostgreSQL。实现登录、学习进度、本人作业�
 | 数据库 | PostgreSQL 16，库 `zhuogong_dev`，schema `zg` |
 | 账号来源 | 业务表 `zg.account`（`AUTH_MODE=account`） |
 | 已实现 | 登录、当前用户、登出；学习进度读取与勾选；部长学生概览、课程矩阵、当前汇报申请与学员只读学习树 |
-| 隔离样本 | 直传、重开、首次提交、助教队列与经办、站内提醒、工作台统计与待办、本人待办读写 |
-| 未实现 | 真实 OSS、文件内容核验、重提、改期、正式消息接入、正式待办存储 |
+| 本机隔离验证 | PostgreSQL 材料存储、上传与下载、草稿重开、首次提交、助教队列与经办、站内提醒、工作台统计与待办、本人待办读写 |
+| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、改期、正式消息接入、正式待办存储；共享库尚未执行材料迁移 |
 
 ## 本地复现
 
@@ -33,7 +33,9 @@ export MIGRATION_DATABASE_URL=$DATABASE_URL ALEMBIC_VERSION_SCHEMA=zg
 uv run alembic upgrade head
 ```
 
-创建联调账号（密码与用户名相同，仅联调）：
+下列账号仅供本机 `AUTH_MODE=table` 独立认证表的隔离演示，不代表 `AUTH_MODE=account` 下 `zg.account` 同名账号的当前任命。业务账号岗位必须读取 `zg.account."职务".active[].kind`；账号登录名或下表中的角色不能替代有效任命。
+
+创建隔离演示账号（密码与用户名相同，仅联调）：
 
 ```bash
 uv run python -m scripts.bootstrap_demo_accounts
@@ -57,7 +59,10 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `COOKIE_PATH` | 否 | `/api` | 线上为 `/servicesys/api` |
 | `AUTH_MODE` | 否 | `account` | `account` 读 `zg.account`；`table` 读 `service_auth.account` |
 | `BUSINESS_SCHEMA` | 否 | `zg` | 业务 schema |
+| `MATERIAL_STORAGE_ENABLED` | 否 | `false` | 仅在 `0003_homework_materials` 已部署后启用 PostgreSQL 材料存储 |
 | `ALEMBIC_VERSION_SCHEMA` | 迁移时 | `service_auth` | 业务库填 `zg` |
+
+迁移时可选设置 `SERVICE_STORAGE_ROLE`，将新表权限授予指定的最小权限运行角色。当前项目尚未在共享数据库执行 `0003_homework_materials`；未部署迁移前不要启用材料存储。
 
 ## 接口
 
@@ -128,14 +133,15 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `app/api/profile.py` | 本人九项只读档案接入 `zg.account`；认定等级复用只读认定适配，来源异常返回 503 |
 | `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
 | `app/api/chat_history.py` | 本人会话标题搜索与只读详情；仅隔离适配提供截止时刻，超期不读正文，未接入返回 503 |
-| `app/api/homework.py` | HW-01 申请直传，HW-02 保存与重开，HW-03 按已存版本提交。写入需携带 LP-01 的 `draftScope`，换号冲突返回 409 |
+| `app/api/homework.py` | HW-01 创建上传凭证并接收同源分块原件，HW-02 保存与重开，HW-03 按已存版本提交；本人材料下载仍需登录 |
 | `app/api/history.py` | HW-04、HW-05 本人历史分页与逐轮只读；未核实的重提关系不推断轮号，详情统一校验登录账号及文件归属 |
-| `app/api/review.py` | HW-06 按当前助教负责关系获取队列及原件。HW-07 同事务办理并写站内通知，未配置 `app.state.review_notice` 时拒绝办理并返回 503 |
+| `app/api/review.py` | HW-06 按当前助教负责关系获取队列及原件，下载时重新核对评审范围。HW-07 同事务办理并写站内通知，未配置 `app.state.review_notice` 时拒绝办理并返回 503 |
 | `app/api/publish.py` | HW-08 部长只读作业和待排期学员，HW-09 查看已发布的安排和评审 |
 | `app/api/report_actions.py` | HW-10 发布、保存首次回执并通知，HW-11 指派或更换一人。隔离进程注入 `report_notice` 和 `report_receipts`，缺少必要适配器时返回 503 |
 | `app/api/review.py` 的 `status=scheduled` | HW-12 按当场指派读取当前申请、材料、精确满分、步长、`rubricVersion` 和 `canConfirmScore`。仅在细则、步长来源、通知适配完整时允许确认 |
 | `app/api/onsite.py` | HW-13 `POST /api/v1/ta/homework-submissions/{id}/score` 复核当场身份、申请、细则与原值，成绩、结论、收件同事务保存。默认未配置 `app.state.score_steps` 和 `app.state.score_notice`，只允许试填，写入返回 503。隔离替身不用于正式环境 |
-| `app/api/materials.py` | 文件元数据与存储适配约定。仅隔离测试注入 `app.state.material_store`，默认不签发，链接仍可存 |
+| `app/api/materials.py` | 文件请求、存储协议与分块附件响应；用户文件访问不返回过期链接 |
+| `app/api/database_material_store.py` | 把原件分块永久存入 `service_storage`，上传键、课程、作业与账号绑定 |
 | `app/api/resubmission.py` | HW-14 材料退回或现场未过时，按本人当前申请预填、单独保存并重新送审。仅隔离进程注入 `round_store` 和 `material_store`，缺适配时隐藏重提入口并返回 503。存储操作使用同一连接，需共同保存历史、切换引用和写入原始回执 |
 | `tests/test_resubmission.py` | 验证当次材料与版本、账号分区、适配状态和重提接口契约 |
 | `app/api/learning_models.py` | LP-01～03 的成功响应和错误模型 |
@@ -146,7 +152,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `tests/test_onsite.py` | 当场确认请求字段、十进制文本、未通过必填原因及回执精度 |
 | `app/core/accounts.py` | 账号表适配（业务表 / 独立表） |
 | `app/core/security.py` | Argon2 校验、JWT 签发与验证 |
-| `migrations/` | Alembic 迁移（`0002` 为学习进度结构） |
+| `migrations/` | Alembic 迁移（`0002` 为学习进度，`0003` 为永久附件结构；不允许自动降级删除附件） |
 | `scripts/` | 建联调账号、补表结构 |
 
 ## Python 注释约定

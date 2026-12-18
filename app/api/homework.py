@@ -1,17 +1,22 @@
 """为本人已发布作业申请直传、维护草稿并按已保存版本发起首次审核。"""
 
 from datetime import datetime
+import tempfile
 from typing import Literal
 from uuid import uuid4
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from starlette.requests import ClientDisconnect
+from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import check_origin
 from app.api.learning import SCHEMA, _lock_progress, current_account
 from app.api.learning_models import InvalidProgress, ProgressError
-from app.api.materials import Assignment, Attachment, FileType, MaterialStore, UploadRequest, UploadTicket
+from app.api.materials import (
+    Assignment, Attachment, FileType, MaterialStore, UploadRequest, UploadTicket, material_response,
+)
 from app.core import accounts
 
 router = APIRouter(
@@ -266,6 +271,73 @@ def issue_upload(request: Request, response: Response, body: UploadRequest) -> U
     if store is None:
         raise HTTPException(503, '文件服务暂不可用')
     return store.issue(owner, body)
+
+
+@router.put(
+    '/uploads/{objectKey}', operation_id='uploadHomeworkMaterial', status_code=204,
+    responses={
+        204: {'description': '原件已完整写入数据库'},
+        400: {'model': ProgressError},
+        409: {'model': ProgressError},
+    },
+    openapi_extra={
+        'requestBody': {
+            'required': True,
+            'content': {'*/*': {'schema': {'type': 'string', 'format': 'binary'}}},
+        },
+    },
+)
+async def upload_material(request: Request, objectKey: str, response: Response) -> Response:
+    """同源接收原始文件流，落盘暂存后由存储适配器分块写入数据库。"""
+    check_origin(request)
+    account = current_account(request)
+    store = getattr(request.app.state, 'material_store', None)
+    if store is None or not hasattr(store, 'upload') or not hasattr(store, 'expected_upload_size'):
+        raise HTTPException(503, '文件服务暂不可用')
+    response.headers['Cache-Control'] = 'no-store'
+    expected_size = await run_in_threadpool(store.expected_upload_size, account, objectKey)
+    size = 0
+    try:
+        with tempfile.TemporaryFile(mode='w+b') as temporary:
+            async for chunk in request.stream():
+                if size + len(chunk) > expected_size:
+                    raise HTTPException(400, '上传内容超过申报字节数')
+                await run_in_threadpool(temporary.write, chunk)
+                size += len(chunk)
+            if size != expected_size:
+                raise HTTPException(400, '上传内容与申报字节数不一致')
+            temporary.seek(0)
+            await run_in_threadpool(store.upload, account, objectKey, temporary)
+    except ClientDisconnect:
+        raise HTTPException(400, '上传未完整接收，请重新上传') from None
+    except HTTPException:
+        raise
+    except OSError:
+        raise HTTPException(503, '材料暂存失败，请重试') from None
+    return Response(status_code=204, headers={'Cache-Control': 'no-store'})
+
+
+@router.get(
+    '/homework-materials/{objectKey}', operation_id='downloadHomeworkMaterial',
+    response_class=Response,
+    responses={
+        200: {
+            'description': '按当前登录账号授权的数据库原件流',
+            'content': {'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}},
+        },
+        404: {'model': ProgressError},
+    },
+)
+def download_homework_material(request: Request, objectKey: str) -> Response:
+    """仅允许当前登录账号读取本人已完整上传的材料。"""
+    account = current_account(request)
+    store = getattr(request.app.state, 'material_store', None)
+    if store is None or not hasattr(store, 'open_for_account'):
+        raise HTTPException(503, '文件服务暂不可用')
+    material = store.open_for_account(account, objectKey)
+    if material is None:
+        raise HTTPException(404, '材料不存在或无权读取')
+    return material_response(material)
 
 
 @router.get('/courses/{courseId}/homework-draft', operation_id='readHomeworkDraft')
