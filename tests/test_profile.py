@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import QueryParams
 
 from app.api.certification import CurrentApplication
-from app.api.profile import ProfileFields, granted_levels, read_profile
+from app.api.profile import AccountProfileStore, ProfileFields, granted_levels, read_profile
 
 
 def record(level, status):
@@ -26,6 +26,22 @@ class ProfileTests(unittest.TestCase):
     def test_no_grant_yet(self):
         self.assertEqual(granted_levels([]), [])
         self.assertEqual(granted_levels([record('basic', 'pendingAdmin'), record('mid', 'pendingMinister')]), [])
+
+    def test_account_fields_are_scoped_and_roles_match_navigation(self):
+        connection = MagicMock()
+        connection.dialect.identifier_preparer.quote_schema.return_value = 'zg'
+        fields = dict.fromkeys(ProfileFields.model_fields)
+        fields.pop('identity')
+        connection.execute.return_value.mappings.return_value.one.return_value = {
+            **fields, 'account_id': 'sample', 'roles': ['ta'], 'school': '示例学校',
+        }
+        result = AccountProfileStore().read(connection, 'sample')
+        query, parameters = connection.execute.call_args.args
+        self.assertIn('WHERE account_id = :account_id', str(query))
+        self.assertEqual(parameters, {'account_id': 'sample'})
+        self.assertEqual(result.identity, '学员 · 助教')
+        self.assertEqual(result.school, '示例学校')
+        self.assertIsNone(result.trainingStatus)
 
     def test_grants_in_title_order(self):
         records = [record(level, 'granted') for level in ('top', 'high', 'basic')]

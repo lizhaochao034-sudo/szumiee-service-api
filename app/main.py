@@ -31,12 +31,16 @@ from app.api.students import router as students_router
 from app.api.reminders import router as reminders_router
 from app.api.todos import router as todos_router
 from app.core.config import Settings
+from app.core.accounts import AUTH_MODE
+from app.api.profile import AccountProfileStore
 
 # 加载一次运行配置，并通过应用状态交给请求处理函数。
 settings = Settings()
 app = FastAPI(title=settings.app_title, version="0.1.0")
 app.include_router(health_router)
 app.state.settings = settings
+if AUTH_MODE == 'account':
+    app.state.profile_store = AccountProfileStore()
 app.include_router(auth_router)
 app.include_router(learning_router)
 app.include_router(plans_router)

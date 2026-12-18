@@ -4,9 +4,11 @@ from typing import Protocol, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.auth import AuthRoute, Identity, auth_settings, me
+from app.api.auth import AuthRoute, Identity, auth_settings, identity, me
+from app.core.accounts import BUSINESS_SCHEMA
 from app.api.certification import ApplicationStore, CurrentApplication, LevelKey
 from app.api.learning_models import ProgressError
 
@@ -17,7 +19,7 @@ router = APIRouter(
 
 
 class ProfileFields(BaseModel):
-    """档案来源提供的八项资料，允许缺失，不使用登录名或角色补全。"""
+    """档案来源提供的八项资料，允许缺失，身份仅供展示。"""
 
     name: str | None
     school: str | None
@@ -40,6 +42,27 @@ class ProfileStore(Protocol):
     """在调用方的只读事务内读取指定会话账号的档案。"""
 
     def read(self, connection, account_id: str) -> ProfileFields: ...
+
+
+class AccountProfileStore:
+    """读取业务库复合资料，不选择登录、会话或其他账号字段。"""
+
+    def read(self, connection, account_id: str) -> ProfileFields:
+        """按当前会话账号读取本人档案，缺失字段不从其他成员补齐。"""
+        schema = connection.dialect.identifier_preparer.quote_schema(BUSINESS_SCHEMA)
+        row = connection.execute(text(f'''
+            SELECT account_id, roles, (personal).name AS name,
+                   to_jsonb(personal)->>'school' AS school,
+                   to_jsonb(personal)->>'major' AS major,
+                   to_jsonb(personal)->>'grade' AS grade,
+                   to_jsonb(personal)->>'student_number' AS "studentNumber",
+                   COALESCE(("职务").department, to_jsonb(personal)->>'department') AS department,
+                   to_jsonb(personal)->>'training_status' AS "trainingStatus"
+            FROM {schema}.account WHERE account_id = :account_id
+        '''), {'account_id': account_id}).mappings().one()
+        scopes = identity({**row, 'name': row['name'] or ''}).menu_scopes
+        labels = {'student': '学员', 'ta': '助教', 'department_head': '部长'}
+        return ProfileFields(**row, identity=' · '.join(labels[scope] for scope in scopes))
 
 
 def granted_levels(records: list[CurrentApplication]) -> list[LevelKey] | None:
