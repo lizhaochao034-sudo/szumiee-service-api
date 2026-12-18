@@ -1,0 +1,70 @@
+"""本人档案只读接口。资料中的身份和培训状态均不参与授权。"""
+
+from typing import Protocol, get_args
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.api.auth import AuthRoute, Identity, auth_settings, me
+from app.api.certification import ApplicationStore, CurrentApplication, LevelKey
+from app.api.learning_models import ProgressError
+
+router = APIRouter(
+    prefix='/api/v1/me', tags=['profile'], route_class=AuthRoute,
+    responses={code: {'model': ProgressError} for code in (401, 422, 503)},
+)
+
+
+class ProfileFields(BaseModel):
+    """档案来源提供的八项资料，允许缺失，不使用登录名或角色补全。"""
+
+    name: str | None
+    school: str | None
+    major: str | None
+    grade: str | None
+    studentNumber: str | None
+    department: str | None
+    identity: str | None
+    trainingStatus: str | None
+
+
+class MyProfile(ProfileFields):
+    """账号只供页面核对，等级为空数组表示尚未认定，空值表示待核对。"""
+
+    accountId: str
+    engineerLevels: list[LevelKey] | None
+
+
+class ProfileStore(Protocol):
+    """在调用方的只读事务内读取指定会话账号的档案。"""
+
+    def read(self, connection, account_id: str) -> ProfileFields: ...
+
+
+def granted_levels(records: list[CurrentApplication]) -> list[LevelKey] | None:
+    """按认定顺序返回已生效的等级；同级多条或未知结论不能视为未认定。"""
+    statuses = {record.level: record.status for record in records}
+    if len(statuses) != len(records) or 'unknown' in statuses.values():
+        return None
+    return [level for level in get_args(LevelKey) if statuses.get(level) == 'granted']
+
+
+@router.get('/profile', operation_id='readMyProfile')
+def read_profile(request: Request, user: Identity = Depends(me)) -> MyProfile:
+    """从同一只读快照取得本人资料和认定结果，不接受指定他人查询。"""
+    if request.query_params:
+        raise HTTPException(422, '个人资料不接受查询参数')
+    store: ProfileStore | None = getattr(request.app.state, 'profile_store', None)
+    applications: ApplicationStore | None = getattr(request.app.state, 'application_store', None)
+    if store is None:
+        raise HTTPException(503, '个人资料暂不可用')
+    _, engine, _, _ = auth_settings(request)
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            fields = store.read(connection, user.id)
+            levels = granted_levels(applications.current(connection, user.id)) if applications is not None else None
+            return MyProfile(**fields.model_dump(), accountId=user.id, engineerLevels=levels)
+    except (SQLAlchemyError, ValidationError):
+        raise HTTPException(503, '个人资料暂不可用') from None

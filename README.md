@@ -1,6 +1,6 @@
 # 卓工协会服务平台 API
 
-FastAPI + SQLAlchemy + PostgreSQL。实现登录与学习进度两条链路。
+FastAPI + SQLAlchemy + PostgreSQL。实现登录、学习进度、本人作业草稿、首次正式提交和助教材料审核。
 
 ## 现状
 
@@ -10,8 +10,9 @@ FastAPI + SQLAlchemy + PostgreSQL。实现登录与学习进度两条链路。
 | 线上运行 | Python 3.10，`/opt/szumiee-service-api`，127.0.0.1:8011，systemd `szumiee-service-api` |
 | 数据库 | PostgreSQL 16，库 `zhuogong_dev`，schema `zg` |
 | 账号来源 | 业务表 `zg.account`（`AUTH_MODE=account`） |
-| 已实现 | 登录、当前用户、登出；学习进度读取、整章勾选、单任务勾选 |
-| 未实现 | 大作业、助教端、管理端、消息、待办 |
+| 已实现 | 登录、当前用户、登出；学习进度读取与勾选；部长学生概览、课程矩阵、当前汇报申请与学员只读学习树 |
+| 隔离样本 | 直传、重开、首次提交、助教队列与经办、站内提醒、工作台统计与待办、本人待办读写 |
+| 未实现 | 真实 OSS、文件内容核验、重提、改期、正式消息接入、正式待办存储 |
 
 ## 本地复现
 
@@ -68,7 +69,17 @@ uv run python -m scripts.bootstrap_demo_accounts
 | GET | `/api/auth/me` | — | 200 `{"id","name","role"}`；未登录 401 |
 | POST | `/api/auth/logout` | — | 204 |
 
-`role` 取 `roles` 数组第一项：`student`、`ta`、`mgmt`。`login`/`logout` 校验 `Origin ∈ AUTH_ORIGINS`，否则 403。
+登录和当前身份查询返回 `menu_scopes`，包含 `student` 和实际兼任的 `ta`、`department_head`。本机旧 `mgmt` 映射到部长。`role` 保留原首项兼容旧调用。`login`/`logout` 校验 `Origin ∈ AUTH_ORIGINS`，否则 403。
+
+`GET /api/v1/me/learning-progress/staff/{scope}/roster` 按当前职责读取 `items`，每项只含 `id`、`name`。本机样本中 `ta` 限当前负责且选课匹配的学员，`department_head` 读取有选课的学员，按账号去重。未分配返回空数组，职责不符返回 403，未登录返回 401。正式名单字段及在训范围仍待核对。
+
+`readStaffRoster` 是基础名单，不接受额外查询（422）。空标识、空姓名或来源异常整份返回 503。单场指定评审不增加日常负责关系。
+
+`app/api/students.py` 中的 TA-02、03、06 提供按负责课程筛选的六列名单、逐课进度和 CSV。只在隔离服务注入 `student_store`，缺少来源返回 503。状态在隔离样本中明确标注，未设定正式预警阈值。
+
+`app/api/mgmt_students.py` 提供 MG-01 阶段概览、MG-02 阶段课程矩阵、MG-04 部长只读关注列表和 MG-06 部长只读学员学习树。正式名册适配器尚未接入；MG-04 仅在隔离样本中读取显式虚拟标签，响应标明 `source=virtual`、`thresholdStatus=thresholdPending` 且 `count=null`，不推算状态或发送提醒。MG-06 必须由适配器核对部长范围与学员当前版本，缺少适配或来源冲突时返回 503。
+
+`app/api/mgmt_homework.py` 提供 MG-03 部长当前汇报申请列表，只读当前选课指向的已提交轮次。四步状态与等级认证前置检查互不阻塞；正式名册映射未接入，异常关联返回 503。
 
 ### 学习进度
 
@@ -78,26 +89,27 @@ uv run python -m scripts.bootstrap_demo_accounts
 | PUT | `/api/v1/me/learning-progress/chapters/{chapterId}/completion` | `{"completed","expectedVersion"}` |
 | PUT | `/api/v1/me/learning-progress/chapters/{chapterId}/tasks/{taskId}/completion` | 同上 |
 
-- 所有任务计入进度。
-- 章 = 已完成/总数，课程 = 章均值，等级 = 课程均值，四舍五入。
-- `expectedVersion` 与库内不一致返回 409；目标状态已满足时不写库、不升版本。
-- 章节不属于本人选课时返回 404。
+- 章进度取已完成必做数除以必做总数。无必做章显示 0，排除出课程平均。课程与等级按原始比例逐层等权，最终展示取整。
+- `completedTasks/totalTasks` 和 `completed` 保持全部任务语义。整章补勾只改必做，清空含选做。单项只改自身。
+- 写请求带 `?courseId=课程标识`。省略时仅接受本人唯一匹配章节，未选课、归属不明或不匹配返回 404。
+- 需要变化且 `expectedVersion` 不一致返回 409。目标已满足时不写库、不升版本。写入后读取同一事务的最新章节及汇总。
 
 响应结构：
 
 ```json
 {
   "levels": [{
-    "id": "basic", "name": "初阶", "progressPercent": 100,
+    "id": "basic", "name": "初阶", "locked": false, "progressPercent": 100,
     "courses": [{
       "id": "…", "name": "C 语言", "teacher": "", "ta": "",
       "resources": [{"name": "课程资料网盘", "url": "https://…", "code": "CPRO"}],
       "progressPercent": 100,
       "chapters": [{
         "id": "…", "name": "第 1 章 C 语言入门", "version": 3,
-        "completedTasks": 2, "totalTasks": 2, "completed": true, "progressPercent": 100,
+        "completedTasks": 1, "totalTasks": 1, "completed": true, "progressPercent": 100,
+        "completedRequiredTasks": 1, "totalRequiredTasks": 1,
         "sections": [{"id": "…", "name": "第 1 章 C 语言入门", "topic": "",
-          "tasks": [{"id": "…", "name": "编译并运行第一个 C 程序", "description": "…", "done": true}]}]
+          "tasks": [{"id": "…", "name": "编译并运行第一个 C 程序", "description": "…", "requirement": "required", "done": true}]}]
       }]
     }]
   }]
@@ -109,7 +121,29 @@ uv run python -m scripts.bootstrap_demo_accounts
 | 路径 | 作用 |
 | --- | --- |
 | `app/api/auth.py` | 登录、当前用户、登出 |
-| `app/api/learning.py` | 学习进度读取与写入 |
+| `app/api/learning.py` | 学习进度读写；等级申请后对应必做锁定，未接入申请来源时必做只读 |
+| `app/api/plans.py` | 本人四层规划；未接入存储时返回 503，隔离适配仅用于合成样本 |
+| `app/api/todos.py` | 本人待办筛选、增改、勾选、删除与撤销；关联任务共用学习进度，未配置存储时返回 503 |
+| `app/api/messages.py` | 本人收件、计数、详情、已读和移除副本；仅注入隔离适配，未接入返回 503 |
+| `app/api/profile.py` | 本人九项只读档案；只在隔离联调注入资料适配，未接入返回 503，认定来源缺失时等级待核对 |
+| `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
+| `app/api/chat_history.py` | 本人会话标题搜索与只读详情；仅隔离适配提供截止时刻，超期不读正文，未接入返回 503 |
+| `app/api/homework.py` | HW-01 申请直传，HW-02 保存与重开，HW-03 按已存版本提交。写入需携带 LP-01 的 `draftScope`，换号冲突返回 409 |
+| `app/api/history.py` | HW-04、HW-05 本人历史分页与逐轮只读；未核实的重提关系不推断轮号，详情统一校验登录账号及文件归属 |
+| `app/api/review.py` | HW-06 按当前助教负责关系获取队列及原件。HW-07 同事务办理并写站内通知，未配置 `app.state.review_notice` 时拒绝办理并返回 503 |
+| `app/api/publish.py` | HW-08 部长只读作业和待排期学员，HW-09 查看已发布的安排和评审 |
+| `app/api/report_actions.py` | HW-10 发布、保存首次回执并通知，HW-11 指派或更换一人。隔离进程注入 `report_notice` 和 `report_receipts`，缺少必要适配器时返回 503 |
+| `app/api/review.py` 的 `status=scheduled` | HW-12 按当场指派读取当前申请、材料、精确满分、步长、`rubricVersion` 和 `canConfirmScore`。仅在细则、步长来源、通知适配完整时允许确认 |
+| `app/api/onsite.py` | HW-13 `POST /api/v1/ta/homework-submissions/{id}/score` 复核当场身份、申请、细则与原值，成绩、结论、收件同事务保存。默认未配置 `app.state.score_steps` 和 `app.state.score_notice`，只允许试填，写入返回 503。隔离替身不用于正式环境 |
+| `app/api/materials.py` | 文件元数据与存储适配约定。仅隔离测试注入 `app.state.material_store`，默认不签发，链接仍可存 |
+| `app/api/resubmission.py` | HW-14 材料退回或现场未过时，按本人当前申请预填、单独保存并重新送审。仅隔离进程注入 `round_store` 和 `material_store`，缺适配时隐藏重提入口并返回 503。存储操作使用同一连接，需共同保存历史、切换引用和写入原始回执 |
+| `tests/test_resubmission.py` | 验证当次材料与版本、账号分区、适配状态和重提接口契约 |
+| `app/api/learning_models.py` | LP-01～03 的成功响应和错误模型 |
+| `scripts/export_openapi.py` | 在仓库根运行 `python -m scripts.export_openapi`，导出 `docs/learning.openapi.json` |
+| `tests/test_learning_progress.py` | `python -m unittest discover -s tests -v` 验证模型、统计与写入 |
+| `tests/test_materials.py` | 直传字段、提交版本、归属核对、缺少存储接入和附件不可读时的行为 |
+| `tests/test_review.py` | 审核意见、身份分区、缺少通知适配器的保护、现场评分维度集合和十进制合计 |
+| `tests/test_onsite.py` | 当场确认请求字段、十进制文本、未通过必填原因及回执精度 |
 | `app/core/accounts.py` | 账号表适配（业务表 / 独立表） |
 | `app/core/security.py` | Argon2 校验、JWT 签发与验证 |
 | `migrations/` | Alembic 迁移（`0002` 为学习进度结构） |

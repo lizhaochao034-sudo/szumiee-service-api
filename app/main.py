@@ -6,8 +6,30 @@
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.certification import router as certification_router
 from app.api.health import router as health_router
+from app.api.history import router as history_router
+from app.api.homework import router as homework_router
 from app.api.learning import router as learning_router
+from app.api.messages import router as messages_router
+from app.api.profile import router as profile_router
+from app.api.achievements import router as achievements_router
+from app.api.chat_history import router as chat_history_router
+from app.api.minister import router as minister_router
+from app.api.mgmt_homework import router as mgmt_homework_router
+from app.api.mgmt_students import attention_router as mgmt_attention_router
+from app.api.mgmt_students import router as mgmt_students_router
+from app.api.management_reminders import router as management_reminders_router
+from app.api.onsite import router as onsite_router
+from app.api.plans import router as plans_router
+from app.api.publish import router as publish_router
+from app.api.report_actions import router as report_actions_router
+from app.api.resubmission import router as resubmission_router
+from app.api.review import router as review_router
+from app.api.staff import router as staff_router
+from app.api.students import router as students_router
+from app.api.reminders import router as reminders_router
+from app.api.todos import router as todos_router
 from app.core.config import Settings
 
 # 加载一次运行配置，并通过应用状态交给请求处理函数。
@@ -17,3 +39,25 @@ app.include_router(health_router)
 app.state.settings = settings
 app.include_router(auth_router)
 app.include_router(learning_router)
+app.include_router(plans_router)
+app.include_router(todos_router)
+app.include_router(messages_router)
+app.include_router(profile_router)
+app.include_router(achievements_router)
+app.include_router(chat_history_router)
+app.include_router(certification_router)
+app.include_router(minister_router)
+app.include_router(mgmt_homework_router)
+app.include_router(mgmt_students_router)
+app.include_router(mgmt_attention_router)
+app.include_router(management_reminders_router)
+app.include_router(homework_router)
+app.include_router(history_router)
+app.include_router(resubmission_router)
+app.include_router(review_router)
+app.include_router(onsite_router)
+app.include_router(publish_router)
+app.include_router(report_actions_router)
+app.include_router(staff_router)
+app.include_router(students_router)
+app.include_router(reminders_router)

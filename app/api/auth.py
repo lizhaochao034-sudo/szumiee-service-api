@@ -79,6 +79,7 @@ class Identity(BaseModel):
     id: str
     name: str
     role: str
+    menu_scopes: list[str]
 
 
 def unavailable() -> HTTPException:
@@ -147,12 +148,23 @@ def identity(row) -> Identity:
     """从账号记录构造对外身份信息。
 
     Args:
-        row: 含账号 ID、姓名和非空角色列表的数据库记录。
+        row: 含账号 ID、姓名和当前角色列表的数据库记录。
 
     Returns:
-        使用字符串账号 ID 和列表首个角色的身份对象。
+        保留原首角色，并附带当前培养职责的身份对象。
     """
-    return Identity(id=str(row["account_id"]), name=row["name"], role=row["roles"][0])
+    roles = row["roles"] or []
+    menu_scopes = ["student"]
+    if "ta" in roles:
+        menu_scopes.append("ta")
+    if "department_head" in roles or "mgmt" in roles:
+        menu_scopes.append("department_head")
+    return Identity(
+        id=str(row["account_id"]),
+        name=row["name"],
+        role=roles[0] if roles else "student",
+        menu_scopes=menu_scopes,
+    )
 
 
 @router.post("/login")
