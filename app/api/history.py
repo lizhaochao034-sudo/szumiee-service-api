@@ -268,9 +268,9 @@ def read_submission(request: Request, response: Response, submission_id: str):
                         where other.submission_id=item.submission_id) as material_count,
                        report.result as report_result,
                        case when report.result in ('reject','不通过') then report.comment end as report_reason,
-                       report.completed_at, assessor.name as reviewer_name,
+                       report.completed_at, (assessor.personal).name as reviewer_name,
                        plan.batch, (plan.scheduled_at at time zone 'Asia/Shanghai')::date as scheduled_date,
-                       assistant.name as assistant_name
+                       (assistant.personal).name as assistant_name
                 from {SCHEMA}.submission item
                 left join {SCHEMA}.course course on course.course_id=item.course_id
                 left join {SCHEMA}.assignment assignment on assignment.assignment_id=item.assignment_id

@@ -70,7 +70,7 @@ def _context(request: Request, user: Identity):
 
 def _student(connection, student: str, provider):
     """读取学员姓名、版本、完成记录和已有汇报时间，不要求补造免修过程。"""
-    name = connection.scalar(sa.text(f'select name from {SCHEMA}.account where account_id=:student'),
+    name = connection.scalar(sa.text(f'select (personal).name from {SCHEMA}.account where account_id=:student'),
                              {'student': student})
     reports = connection.execute(sa.text(f'''
         select item.course_id, max(outcome.completed_at) as reported_at

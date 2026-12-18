@@ -210,7 +210,7 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
         if homework and (homework['passed'] or homework['status'] in ('scheduled', '已排期')):
             schedule = connection.execute(sa.text(f"""
                 select plan.batch as "batchName", (plan.scheduled_at at time zone 'Asia/Shanghai')::date as date,
-                       assistant.name as "assistantName"
+                       (assistant.personal).name as "assistantName"
                 from {SCHEMA}.presentation_schedule plan join {SCHEMA}.submission item using (submission_id)
                 left join {SCHEMA}.account assistant on assistant.account_id = plan.presentation_ta_account_id
                 where plan.published and plan.submission_id = :sid and item.student_account_id = :aid

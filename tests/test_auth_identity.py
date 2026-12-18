@@ -34,6 +34,15 @@ class AuthIdentityTests(unittest.TestCase):
         self.assertEqual(result.role, "ta")
         self.assertEqual(result.menu_scopes, ["student", "ta"])
 
+    def test_role_tag_case_and_surrounding_spaces_are_normalized(self):
+        result = identity({
+            "account_id": "ta",
+            "name": "助教",
+            "roles": [" TA "],
+        })
+
+        self.assertEqual(result.menu_scopes, ["student", "ta"])
+
     def test_head_tag_keeps_personal_learning(self):
         result = identity({
             "account_id": "head",
@@ -42,6 +51,16 @@ class AuthIdentityTests(unittest.TestCase):
         })
 
         self.assertEqual(result.role, "department_head")
+        self.assertEqual(result.menu_scopes, ["student", "department_head"])
+
+    def test_current_mgmt_tag_adds_department_head_scope(self):
+        result = identity({
+            "account_id": "head",
+            "name": "部长",
+            "roles": ["mgmt"],
+        })
+
+        self.assertEqual(result.role, "mgmt")
         self.assertEqual(result.menu_scopes, ["student", "department_head"])
 
     def test_chinese_minister_tag_adds_department_head_scope(self):

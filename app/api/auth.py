@@ -22,6 +22,7 @@ from starlette.responses import JSONResponse
 from app.core import accounts
 from app.core.config import Settings
 from app.core.database import database_engine
+from app.core.roles import ROLE_TAGS
 from app.core.security import (
     COOKIE_NAME,
     COOKIE_PATH,
@@ -80,17 +81,6 @@ class Identity(BaseModel):
     name: str
     role: str
     menu_scopes: list[str]
-
-
-ROLE_TAGS = {
-    "student": "student",
-    "学员": "student",
-    "ta": "ta",
-    "助教": "ta",
-    "department_head": "department_head",
-    "部长": "department_head",
-    "mgmt": "mgmt",
-}
 
 
 def unavailable() -> HTTPException:

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_valid
 
 from app.api.auth import AuthRoute, Identity, check_origin, me
 from app.api.learning import SCHEMA, _lock_progress
+from app.core.roles import role_match_sql
 from app.api.learning_models import ProgressError
 from app.api.report_actions import lock_report_batch
 from app.api.review import DimensionScore, _onsite_rubric, _transaction, score_totals
@@ -85,7 +86,8 @@ def _lock_target(connection, reviewer: str, submission: str):
                exists (select 1 from {SCHEMA}.presentation_result result
                        where result.submission_id = :submission) as scored
         from {SCHEMA}.presentation_schedule plan join {SCHEMA}.submission item using (submission_id)
-        join {SCHEMA}.account reviewer on reviewer.account_id = :reviewer and 'ta' = any(reviewer.roles)
+        join {SCHEMA}.account reviewer on reviewer.account_id = :reviewer
+            and {role_match_sql('reviewer.roles', 'ta')}
         join {SCHEMA}.course course on course.course_id = item.course_id
         join {SCHEMA}.enrollment current_course on current_course.account_id = item.student_account_id
             and current_course.course_id = item.course_id and current_course.submission_id = item.submission_id

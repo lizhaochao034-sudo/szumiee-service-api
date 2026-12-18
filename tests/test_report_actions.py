@@ -2,12 +2,13 @@
 
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api import report_actions as actions
+from app.api import publish
 
 
 class ReportActionTests(TestCase):
@@ -65,3 +66,19 @@ class ReportActionTests(TestCase):
                     actions.publish_batch(body, request, user)
                 self.assertEqual(raised.exception.status_code, status)
                 settings.assert_not_called()
+
+    def test_manager_read_rechecks_current_mgmt_role(self):
+        """部长读取端同时识别正式 mgmt 标签和显式历史标签。"""
+        request = SimpleNamespace()
+        user = SimpleNamespace(id='head', menu_scopes=['department_head'])
+        connection = MagicMock()
+        connection.execute.return_value.mappings.return_value.first.return_value = {'items': []}
+        engine = MagicMock()
+        engine.connect.return_value.__enter__.return_value = connection
+
+        with patch('app.api.publish.auth_settings', return_value=(None, engine, None, None)):
+            result = publish._read(request, user, 'select 1 as items')
+
+        self.assertEqual(result, {'items': []})
+        statement = str(connection.execute.call_args.args[0])
+        self.assertIn(publish.role_match_sql('manager.roles', 'department_head'), statement)

@@ -9,9 +9,9 @@
 | 列 | 说明 |
 | --- | --- |
 | `account_id` text | 主键，进度表的归属键 |
-| `username` text | 登录名 |
-| `password_hash` text | Argon2id |
-| `roles` text[] | 取第一项作为当前角色：`student` / `ta` / `mgmt` |
+| `personal` composite | 展示姓名从 `(personal).name` 读取 |
+| `login` composite | 登录名与 Argon2id 密码哈希 |
+| `roles` text[] | 按明确标签授予可兼任的培养职责；不按数组顺序推断权限 |
 | `session_id` uuid | 当前会话；登录写入，登出置空 |
 
 `AUTH_MODE=table` 时改读 `service_auth.account`（UUID 主键），用于只有独立认证库的部署。

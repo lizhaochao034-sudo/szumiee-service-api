@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from app.api.auth import AuthRoute, Identity, auth_settings, me, unavailable
 from app.api.learning import SCHEMA
 from app.api.learning_models import ProgressError
+from app.core.roles import role_match_sql
 
 router = APIRouter(
     prefix='/api/v1/mgmt', tags=['report-publishing'], route_class=AuthRoute,
@@ -76,7 +77,8 @@ def _read(request: Request, user: Identity, query: str, **params):
         with engine.connect() as connection:
             result = connection.execute(sa.text(f"""
                 select data.* from {SCHEMA}.account manager cross join lateral ({query}) data
-                where manager.account_id = :manager and 'department_head' = any(manager.roles)
+                where manager.account_id = :manager
+                  and {role_match_sql('manager.roles', 'department_head')}
             """), dict(manager=user.id, **params)).mappings().first()
     except sa.exc.SQLAlchemyError:
         raise unavailable() from None
@@ -108,7 +110,7 @@ def candidates(request: Request, assignmentId: str = Query(min_length=1), user: 
     result = _read(request, user, f"""
         with eligible as (
             select item.submission_id as "submissionId", item.student_account_id as "studentId",
-                   student.name as "studentName", decision.reviewed_at as "approvedAt", item.course_id
+                   (student.personal).name as "studentName", decision.reviewed_at as "approvedAt", item.course_id
             from {SCHEMA}.submission item
             join {SCHEMA}.account student on student.account_id = item.student_account_id
             join {SCHEMA}.material_review decision on decision.submission_id = item.submission_id
@@ -172,7 +174,7 @@ def published_batches(request: Request, user: Identity = Depends(me), courseId: 
             select portion.id, portion.name, portion.course_id as "courseId", course.name as "courseName",
                    portion.assignment_id as "assignmentId",
                    work.name as "assignmentName", day as date, students as "studentCount", created as "createdAt",
-                   case when reviewer is not null then jsonb_build_object('id', reviewer, 'name', assistant.name)
+                   case when reviewer is not null then jsonb_build_object('id', reviewer, 'name', (assistant.personal).name)
                    end as assistant, pos
             from portion left join {SCHEMA}.course course using (course_id)
             left join {SCHEMA}.assignment work using (assignment_id, course_id)

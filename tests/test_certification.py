@@ -334,6 +334,18 @@ class ReleaseTests(TestCase):
             with self.subTest(assignments=assignments):
                 self.assertIsNone(resolve_courses('existing', 'mid', assignments, self.levels))
 
+    def test_minister_authorization_rechecks_current_account_role(self):
+        """部长初审以账号 roles 中的正式 mgmt 标签为准，并在写入时锁定账号行。"""
+        connection = Mock()
+        connection.execute.return_value.scalar.return_value = True
+
+        certification._require_minister(connection, 'minister', lock=True)
+
+        statement, parameters = connection.execute.call_args.args
+        self.assertIn(certification.role_match_sql('roles', 'department_head'), str(statement))
+        self.assertIn('for share', str(statement).lower())
+        self.assertEqual(parameters, {'manager': 'minister'})
+
     def test_missing_or_ambiguous_snapshot_does_not_fall_back(self):
         """快照缺失、冲突或课程目录损坏时不提供可用清单。"""
         for levels in (self.levels[1:], (*self.levels, self.previous), (),

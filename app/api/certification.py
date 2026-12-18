@@ -12,6 +12,7 @@ from app.api.auth import AuthRoute, check_origin
 from app.api.learning import ACCOUNT_COMPLETIONS, LEVELS, LEVEL_ALIASES, SCHEMA, _lock_progress, current_account
 from app.api.learning_models import InvalidProgress, ProgressError
 from app.core import accounts
+from app.core.roles import role_match_sql
 
 LevelKey = Literal['basic', 'mid', 'high', 'top']
 APPLICATION_LEVELS = ('basic', 'mid')
@@ -445,7 +446,8 @@ def apply_level(connection, account_id: str, body: ApplyLevel, store: Applicatio
 
 def _require_minister(connection, manager_id: str, *, lock: bool) -> None:
     """核实当前任职，写入时保持任职记录直到事务结束。"""
-    query = f"select 1 from {SCHEMA}.account where account_id=:manager and 'department_head'=any(roles)"
+    query = f"""select 1 from {SCHEMA}.account where account_id=:manager
+        and {role_match_sql('roles', 'department_head')}"""
     if lock:
         query += ' for share'
     if not connection.execute(sa.text(query), {'manager': manager_id}).scalar():

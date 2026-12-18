@@ -16,6 +16,7 @@ from app.api.auth import AuthRoute, Identity, auth_settings, check_origin, me, u
 from app.api.homework import SaveDraft, check_submission_ready
 from app.api.learning import SCHEMA, _lock_progress
 from app.api.learning_models import ProgressError
+from app.core.roles import role_match_sql
 from app.api.materials import Assignment
 
 router = APIRouter(
@@ -164,7 +165,8 @@ class ReviewReceipt(BaseModel):
 
 COMMON_SCOPE = f"""
     from {SCHEMA}.submission item
-    join {SCHEMA}.account reviewer on reviewer.account_id = :reviewer and 'ta' = any(reviewer.roles)
+    join {SCHEMA}.account reviewer on reviewer.account_id = :reviewer
+      and {role_match_sql('reviewer.roles', 'ta')}
     join {SCHEMA}.account student on student.account_id = item.student_account_id
     join {SCHEMA}.course course on course.course_id = item.course_id
     where item.submitted_at is not null and item.student_account_id <> :reviewer
@@ -239,7 +241,7 @@ def read_queue(request: Request, user: Identity = Depends(me), status: QueueStat
         result = connection.execute(sa.text(f"""
             with visible as (
                 select item.submission_id as "submissionId", item.student_account_id as "studentId",
-                       student.name as "studentName", item.course_id as "courseId", course.name as "courseName",
+                       (student.personal).name as "studentName", item.course_id as "courseId", course.name as "courseName",
                        item.submitted_at as "submittedAt", item.status,
                        {plan_fields}
                        (select min(work.name) from {SCHEMA}.member_homework work

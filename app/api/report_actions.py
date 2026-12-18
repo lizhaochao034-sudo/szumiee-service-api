@@ -13,6 +13,7 @@ from app.api.auth import AuthRoute, Identity, auth_settings, check_origin, me, u
 from app.api.learning import SCHEMA, _lock_progress
 from app.api.learning_models import ProgressError
 from app.api.publish import BatchAssistant, _read
+from app.core.roles import role_match_sql
 
 router = APIRouter(
     prefix='/api/v1/mgmt', tags=['report-publishing'], route_class=AuthRoute,
@@ -96,7 +97,8 @@ def report_assistants(request: Request, user: Identity = Depends(me)) -> Assista
     """按当前任职读取评审选项，不要求与学员有日常负责关系。"""
     result = _read(request, user, f"""
         select jsonb_agg(options order by name, id) as items from (
-            select account_id as id, name from {SCHEMA}.account where 'ta' = any(roles)
+            select account_id as id, (personal).name as name from {SCHEMA}.account
+            where {role_match_sql('roles', 'ta')}
         ) options
     """)
     return AssistantOptions(managerId=user.id, items=result['items'] or [])
@@ -115,7 +117,9 @@ def _transaction(request, user, expected):
     try:
         with engine.begin() as connection:
             current = connection.execute(sa.text(f"""
-                select 1 from {SCHEMA}.account where account_id = :manager and 'department_head' = any(roles) for share
+                select 1 from {SCHEMA}.account where account_id = :manager
+                    and {role_match_sql('roles', 'department_head')}
+                    for share
             """), {'manager': user.id}).scalar()
             if not current:
                 raise HTTPException(403, '部长职责已变化')
@@ -133,7 +137,8 @@ def _assistant(connection, assistant_id, attendees):
     if assistant_id is None:
         return None
     name = connection.execute(sa.text(f"""
-        select name from {SCHEMA}.account where account_id = :assistant and 'ta' = any(roles) for share
+        select (personal).name from {SCHEMA}.account where account_id = :assistant
+            and {role_match_sql('roles', 'ta')} for share
     """), {'assistant': assistant_id}).scalar()
     if not name or assistant_id in attendees:
         raise HTTPException(409, '该助教暂不能担任本场评审，请重新选择')
