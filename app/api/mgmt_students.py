@@ -183,10 +183,12 @@ class ManagementAttentionItem(BaseModel):
 
 
 class ManagementAttentionList(BaseModel):
-    """显式标明虚拟状态和未知正式人数的部长关注列表。"""
+    """标明部长关注列表的数据来源及尚未确认的关注规则。"""
 
     managerId: str = Field(pattern=r'\S')
-    source: Literal['virtual'] = 'virtual'
+    source: Literal['database', 'virtual'] = Field(
+        description='名册来源；数据库来源不代表已具备正式关注风险状态'
+    )
     thresholdStatus: Literal['thresholdPending'] = 'thresholdPending'
     count: None = Field(default=None, description='正式关注人数与阈值仍未知')
     unknownCount: int = Field(ge=0)
@@ -361,9 +363,9 @@ def read_management_student_overview(
 @attention_router.get('/attention', operation_id='readManagementAttention', response_model=ManagementAttentionList)
 def read_management_attention(
         request: Request, user: Identity = Depends(me)) -> ManagementAttentionList:
-    """读取当前部长名册中显式标记为停滞或偏慢的学员。
+    """读取当前部长名册和可核实的显式关注状态。
 
-    正式阈值尚未确认，因此只呈现适配器提供的虚拟状态，并将正式人数保留为未知。
+    正式阈值尚未确认时不推断风险状态，并将正式关注人数保留为未知。
     """
     if 'department_head' not in user.menu_scopes:
         raise HTTPException(403, '没有此项职务权限')
@@ -373,6 +375,9 @@ def read_management_attention(
     store: ManagementStudentStore | None = getattr(request.app.state, 'management_student_store', None)
     reader = getattr(store, 'attention', None) if store is not None else None
     if not callable(reader):
+        raise unavailable()
+    source_kind = getattr(type(store), 'attention_source', 'virtual')
+    if source_kind not in ('database', 'virtual'):
         raise unavailable()
     _, engine, _, _ = auth_settings(request)
     try:
@@ -391,6 +396,7 @@ def read_management_attention(
     attention = ordered_management_attention(source)
     return ManagementAttentionList(
         managerId=user.id,
+        source=source_kind,
         unknownCount=unknown_count,
         truncated=len(attention) > 6,
         items=attention[:6],

@@ -96,6 +96,8 @@ class AccountStudentStore:
 class AccountManagementStudentStore:
     """按当前部长范围、选课及账号完成位读取学生概览和课程矩阵。"""
 
+    attention_source = 'database'
+
     def _assignments(self, connection, manager_id: str) -> list[dict]:
         """读取部长范围内的选课；没有显式在学标记时不猜测进度状态。"""
         schema = _qualified_schema(connection)

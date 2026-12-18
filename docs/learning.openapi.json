@@ -2351,7 +2351,7 @@
         "type": "object"
       },
       "ManagementAttentionList": {
-        "description": "显式标明虚拟状态和未知正式人数的部长关注列表。",
+        "description": "标明部长关注列表的数据来源及尚未确认的关注规则。",
         "properties": {
           "count": {
             "description": "正式关注人数与阈值仍未知",
@@ -2371,8 +2371,11 @@
             "type": "string"
           },
           "source": {
-            "const": "virtual",
-            "default": "virtual",
+            "description": "名册来源；数据库来源不代表已具备正式关注风险状态",
+            "enum": [
+              "database",
+              "virtual"
+            ],
             "title": "Source",
             "type": "string"
           },
@@ -2394,6 +2397,7 @@
         },
         "required": [
           "managerId",
+          "source",
           "unknownCount",
           "truncated",
           "items"
@@ -5643,7 +5647,7 @@
   },
   "info": {
     "title": "培养服务平台 · 学习进度、职责名单、大作业、部长学生情况、等级认定、规划、待办、消息、档案、成就与历史会话",
-    "version": "0.4.62"
+    "version": "0.4.63"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9013,7 +9017,7 @@
     },
     "/api/v1/mgmt/attention": {
       "get": {
-        "description": "读取当前部长名册中显式标记为停滞或偏慢的学员。\n\n正式阈值尚未确认，因此只呈现适配器提供的虚拟状态，并将正式人数保留为未知。",
+        "description": "读取当前部长名册和可核实的显式关注状态。\n\n正式阈值尚未确认时不推断风险状态，并将正式关注人数保留为未知。",
         "operationId": "readManagementAttention",
         "responses": {
           "200": {

@@ -307,6 +307,23 @@ class ManagementStudentTests(unittest.TestCase):
         connection.commit.assert_not_called()
         self.store.attention.assert_called_once_with(connection, 'manager')
 
+    def test_attention_reports_database_roster_without_inventing_risk_states(self):
+        self.store.__class__.attention_source = 'database'
+        try:
+            self.store.attention.return_value = [
+                {'studentId': 'student', 'studentName': '学员', 'status': None, 'updatedAt': None,
+                 'studyStatus': '待核对', 'studyingCourses': []},
+            ]
+
+            result = read_management_attention(self.request, user=self.user)
+
+            self.assertEqual(result.source, 'database')
+            self.assertEqual(result.unknownCount, 1)
+            self.assertEqual(result.items, [])
+            self.assertIsNone(result.count)
+        finally:
+            del self.store.__class__.attention_source
+
     def test_attention_sorts_newest_first_and_limits_six(self):
         self.store.attention.return_value = [
             {'studentId': f'student-{index}', 'studentName': f'学员{index}', 'status': '偏慢',
