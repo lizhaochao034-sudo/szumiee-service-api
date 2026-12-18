@@ -1,7 +1,7 @@
 """为培养业务账号与独立认证表提供统一的认证查询。
 
-业务账号从复合字段读取登录资料，从 roles 读取权限；独立认证表使用
-扁平列。此模块不创建或迁移数据库结构。
+业务账号从复合字段读取当前有效任命；独立认证表使用扁平角色列。
+此模块不创建或迁移数据库结构。
 """
 
 import os
@@ -70,14 +70,18 @@ def _business_account_query(
 
 
 def _business_identity_select(connection, table: sa.Table, predicate: str) -> sa.TextClause:
-    """读取账号展示名及当前生效的培养职责。"""
+    """读取账号展示名及当前任命种类，不使用生成的兼容角色列。"""
     preparer = connection.dialect.identifier_preparer
     qualified_table = f"{preparer.quote_schema(table.schema)}.{preparer.quote(table.name)}"
     personal_column = preparer.quote("personal")
+    duties_column = preparer.quote("职务")
     return sa.text(f"""
         SELECT account_id,
                COALESCE(({personal_column}).name, '') AS name,
-               COALESCE(roles, ARRAY[]::text[]) AS roles
+               COALESCE(ARRAY(
+                   SELECT DISTINCT active_duty.kind::text
+                   FROM unnest(({duties_column}).active) AS active_duty
+               ), ARRAY[]::text[]) AS active_duty_kinds
         FROM {qualified_table}
         WHERE {predicate}
     """)

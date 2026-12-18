@@ -149,17 +149,29 @@ def identity(row) -> Identity:
     """从账号记录构造对外身份信息。
 
     Args:
-        row: 含账号 ID、展示名和权限标签的数据库记录。
+        row: 含账号 ID、展示名及当前任命或独立角色的数据库记录。
 
     Returns:
-        学员入口始终保留，仅按 roles 标签追加工作台，不由任职或带课记录授权。
+        学员入口始终保留；业务账号仅按当前有效任命追加岗位入口。
     """
-    roles = row["roles"] or []
-    normalized_roles = [
-        ROLE_TAGS.get(tag.strip().casefold())
-        for tag in roles
-        if isinstance(tag, str)
-    ]
+    if "active_duty_kinds" in row:
+        active_duties = {
+            duty.strip().casefold()
+            for duty in (row["active_duty_kinds"] or [])
+            if isinstance(duty, str)
+        }
+        has_ta = "ta" in active_duties
+        has_department_head = "department_head" in active_duties
+        normalized_roles = [
+            role for role, active in (("ta", has_ta), ("department_head", has_department_head)) if active
+        ]
+    else:
+        roles = row["roles"] or []
+        normalized_roles = [
+            ROLE_TAGS.get(tag.strip().casefold())
+            for tag in roles
+            if isinstance(tag, str)
+        ]
     menu_scopes = ["student"]
     if "ta" in normalized_roles:
         menu_scopes.append("ta")

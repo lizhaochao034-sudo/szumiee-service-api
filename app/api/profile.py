@@ -51,7 +51,11 @@ class AccountProfileStore:
         """按当前会话账号读取本人档案，缺失字段不从其他成员补齐。"""
         schema = connection.dialect.identifier_preparer.quote_schema(BUSINESS_SCHEMA)
         row = connection.execute(text(f'''
-            SELECT account_id, roles, (personal).name AS name,
+            SELECT account_id, (personal).name AS name,
+                   COALESCE(ARRAY(
+                       SELECT DISTINCT active_duty.kind::text
+                       FROM unnest(("职务").active) AS active_duty
+                   ), ARRAY[]::text[]) AS active_duty_kinds,
                    to_jsonb(personal)->>'school' AS school,
                    to_jsonb(personal)->>'major' AS major,
                    to_jsonb(personal)->>'grade' AS grade,

@@ -93,15 +93,26 @@ class AuthIdentityTests(unittest.TestCase):
         self.assertEqual(result.role, "student")
         self.assertEqual(result.menu_scopes, ["student"])
 
-    def test_removed_tags_override_existing_assignments(self):
+    def test_business_account_uses_current_duty_kinds(self):
+        result = identity({
+            "account_id": "dual",
+            "name": "兼任成员",
+            "roles": [],
+            "active_duty_kinds": [" TA ", "department_head"],
+        })
+
+        self.assertEqual(result.role, "ta")
+        self.assertEqual(result.menu_scopes, ["student", "ta", "department_head"])
+
+    def test_generated_role_tags_cannot_override_empty_current_duties(self):
         result = identity({
             "account_id": "former-ta",
             "name": "已结束职责",
-            "roles": [],
-            "active_duty_kinds": ["ta", "department_head"],
-            "has_active_ta_assignment": True,
+            "roles": ["ta", "mgmt"],
+            "active_duty_kinds": [],
         })
 
+        self.assertEqual(result.role, "student")
         self.assertEqual(result.menu_scopes, ["student"])
 
 
