@@ -9,7 +9,15 @@ import sqlalchemy as sa
 from starlette.datastructures import QueryParams
 
 from app.api import certification
-from app.api.certification import AssignedCourses, PublishedLevel, RouteAssignment, course_conditions, resolve_courses
+from app.api.certification import (
+    AccountApplicationReader,
+    AssignedCourses,
+    PublishedLevel,
+    RouteAssignment,
+    _current_application,
+    course_conditions,
+    resolve_courses,
+)
 
 
 class ConditionTests(TestCase):
@@ -68,6 +76,81 @@ class ApplicationTests(TestCase):
         self.store = Mock()
         self.body = certification.ApplyLevel(accountId='mine', level='mid', requestKey='first')
 
+    def test_database_application_reader_maps_only_explicit_states(self):
+        """只把明确提交与有效认定映射为确定状态，空时间和未知等级原样保留。"""
+        submitted = 1_797_000_000_000
+        cases = [
+            ({'id': 'pending', 'level': '初阶', 'submitted_at': submitted, 'status': 'submitted',
+              'minister_at': None, 'admin_at': None, 'granted': False}, 'basic', 'pendingMinister'),
+            ({'id': 'forwarded', 'level': 'mid', 'submitted_at': submitted, 'status': 'submitted',
+              'minister_at': submitted, 'admin_at': None, 'granted': False}, 'mid', 'pendingAdmin'),
+            ({'id': 'approved', 'level': 'basic', 'submitted_at': submitted, 'status': 'submitted',
+              'minister_at': submitted, 'admin_at': submitted, 'granted': True}, 'basic', 'granted'),
+            ({'id': 'returned', 'level': 'mystery', 'submitted_at': None, 'status': 'rejected',
+              'minister_at': None, 'admin_at': None, 'granted': False}, None, 'unknown'),
+        ]
+        for row, level, status in cases:
+            with self.subTest(id=row['id']):
+                result = _current_application(row)
+                self.assertEqual((result.level, result.status), (level, status))
+                self.assertEqual(result.submittedAt is None, row['submitted_at'] is None)
+
+    def test_database_application_reader_scopes_current_items_to_account(self):
+        """只读申请查询绑定当前账号，并使用中文数据库等级别名。"""
+        row = {'id': 'one', 'level': '初阶', 'submitted_at': 1_797_000_000_000, 'status': 'submitted',
+               'minister_at': None, 'admin_at': None, 'granted': False}
+        self.connection.execute.return_value.mappings.return_value.all.return_value = [row]
+
+        result = AccountApplicationReader().current(self.connection, 'mine')
+
+        self.assertEqual([(item.level, item.status) for item in result], [('basic', 'pendingMinister')])
+        self.assertEqual(self.connection.execute.call_args.args[1], {'aid': 'mine'})
+
+    def test_database_application_reader_has_no_effect_for_missing_records(self):
+        """本人没有等级申请时返回可核实的空记录。"""
+        self.connection.execute.return_value.mappings.return_value.all.return_value = []
+
+        self.assertEqual(AccountApplicationReader().current(self.connection, 'mine'), [])
+
+    def test_database_application_reader_keeps_missing_material_scope_unknown(self):
+        """待办申请无逐课材料时不把必做任务误解锁。"""
+        self.connection.execute.side_effect = [
+            Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=['one'])))),
+            Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[])))),
+        ]
+
+        self.assertIsNone(AccountApplicationReader().locked_courses(self.connection, 'mine'))
+
+    def test_database_application_reader_locks_recorded_material_courses(self):
+        """有完整逐课依据时只锁申请保存的课程，不看当前路线变化。"""
+        self.connection.execute.side_effect = [
+            Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=['one'])))),
+            Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[
+                {'certification_id': 'one', 'student_id': 'mine', 'course_id': 'course-a'},
+                {'certification_id': 'one', 'student_id': 'mine', 'course_id': 'course-b'},
+            ])))),
+        ]
+
+        self.assertEqual(AccountApplicationReader().locked_courses(self.connection, 'mine'), {'course-a', 'course-b'})
+
+    def test_database_application_reader_allows_changes_without_submitted_applications(self):
+        """确认本人没有待办理申请时返回空锁定集合。"""
+        self.connection.execute.return_value.scalars.return_value.all.return_value = []
+
+        self.assertEqual(AccountApplicationReader().locked_courses(self.connection, 'mine'), set())
+        self.assertEqual(self.connection.execute.call_args.args[1], {'aid': 'mine'})
+
+    def test_database_application_reader_rejects_partial_material_evidence(self):
+        """多份待办申请缺少其中一份材料时仍保留未知锁定状态。"""
+        self.connection.execute.side_effect = [
+            Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=['one', 'two'])))),
+            Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[
+                {'certification_id': 'one', 'student_id': 'mine', 'course_id': 'course-a'},
+            ])))),
+        ]
+
+        self.assertIsNone(AccountApplicationReader().locked_courses(self.connection, 'mine'))
+
     def test_unconfigured_certificate_source(self):
         """未配置证书时不查询业务库，不把缺来源当作尚未签发。"""
         request = Mock(query_params=QueryParams())
@@ -97,6 +180,7 @@ class ApplicationTests(TestCase):
     def test_unconfigured_application_storage(self):
         """未接入真实映射时不开放写入，读侧区分没有申请与未接入。"""
         request = Mock(query_params=QueryParams())
+        request.app.state.application_reader = None
         request.app.state.application_store = None
         with patch.object(certification, 'current_account', return_value='mine'), \
                 patch.object(certification, 'check_origin'), patch.object(certification.accounts, 'engine_for') as engine:

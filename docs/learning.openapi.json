@@ -1099,14 +1099,21 @@
             "type": "string"
           },
           "level": {
-            "enum": [
-              "basic",
-              "mid",
-              "high",
-              "top"
+            "anyOf": [
+              {
+                "enum": [
+                  "basic",
+                  "mid",
+                  "high",
+                  "top"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Level",
-            "type": "string"
+            "title": "Level"
           },
           "status": {
             "enum": [
@@ -1119,9 +1126,16 @@
             "type": "string"
           },
           "submittedAt": {
-            "format": "date-time",
-            "title": "Submittedat",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submittedat"
           }
         },
         "required": [
@@ -5629,7 +5643,7 @@
   },
   "info": {
     "title": "培养服务平台 · 学习进度、职责名单、大作业、部长学生情况、等级认定、规划、待办、消息、档案、成就与历史会话",
-    "version": "0.4.55"
+    "version": "0.4.59"
   },
   "openapi": "3.1.0",
   "paths": {

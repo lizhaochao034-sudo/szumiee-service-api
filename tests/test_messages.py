@@ -1,12 +1,22 @@
 """核对本人消息的查询边界、旧账号保护及未接入时的行为。"""
 
+from decimal import Decimal
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 from fastapi import HTTPException
 from starlette.datastructures import QueryParams
 
-from app.api.messages import InboxOwner, mark_all, read_count, read_messages, remove_message
+from app.api.messages import (
+    AccountInboxStore,
+    InboxOwner,
+    _inbox_item,
+    mark_all,
+    read_count,
+    read_messages,
+    remove_message,
+)
 
 
 class MessageTests(unittest.TestCase):
@@ -54,3 +64,71 @@ class MessageTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as error:
             mark_all(self.request('POST', 'startMs=0'), InboxOwner(accountId='sample'), self.user)
         self.assertEqual(error.exception.status_code, 422)
+
+    def test_database_inbox_counts_are_scoped_to_account(self):
+        """读取全局收件计数时只统计当前账号的未删除副本。"""
+        connection = Mock()
+        connection.execute.return_value.mappings.return_value.one.return_value = {'count': 2, 'total': 5}
+
+        result = AccountInboxStore().counts(connection, 'mine')
+
+        self.assertEqual((result.accountId, result.count, result.total), ('mine', 2, 5))
+        query, params = connection.execute.call_args.args
+        self.assertIn('received.account_id = :aid', str(query))
+        self.assertEqual(params, {'aid': 'mine'})
+
+    def test_database_inbox_converts_seconds_and_keeps_message_content(self):
+        """数据库秒级小数换算为毫秒，摘要使用原消息正文。"""
+        row = {'id': 'message-a', 'title': '通知', 'content': '  详细正文  ',
+               'sent_at': Decimal('1790000000.25'), 'is_read': False}
+
+        result = _inbox_item(row)
+
+        self.assertEqual((result.sentAtMs, result.summary, result.unread),
+                         (1790000000250, '详细正文', True))
+
+    def test_database_inbox_list_filters_and_pages_private_receipts(self):
+        """列表按本人收件记录及左闭右开时间筛选，并绑定分页参数。"""
+        connection = Mock()
+        connection.execute.return_value.mappings.return_value.all.return_value = []
+
+        self.assertEqual(AccountInboxStore().list_items(connection, 'mine', 1000, 2000, 10, 20), [])
+
+        query, params = connection.execute.call_args.args
+        self.assertIn('received.account_id = :aid', str(query))
+        self.assertIn('received.is_deleted is false', str(query))
+        self.assertIn('message.sent_at * 1000 >= :start_ms', str(query))
+        self.assertEqual(params, {'aid': 'mine', 'start_ms': 1000, 'end_ms': 2000,
+                                  'limit': 10, 'offset': 20})
+
+    def test_database_inbox_detail_and_writes_never_cross_accounts(self):
+        """详情、已读与删除都由登录账号限定，不修改消息原文。"""
+        connection = Mock()
+        connection.execute.side_effect = [
+            Mock(mappings=Mock(return_value=Mock(first=Mock(return_value={
+                'id': 'message-a', 'title': '通知', 'content': '正文',
+                'sent_at': Decimal('1790000000'), 'is_read': True,
+            })))),
+            Mock(rowcount=1),
+            Mock(rowcount=1),
+        ]
+
+        detail = AccountInboxStore().detail(connection, 'mine', 'message-a')
+        self.assertEqual((detail.accountId, detail.content, detail.item.id), ('mine', '正文', 'message-a'))
+        AccountInboxStore().mark_read(connection, 'mine', 'message-a')
+        AccountInboxStore().remove(connection, 'mine', 'message-a')
+
+        for query, params in [call.args for call in connection.execute.call_args_list]:
+            self.assertEqual(params['aid'], 'mine')
+        self.assertIn('received.message_id = :mid', str(connection.execute.call_args_list[0].args[0]))
+        self.assertIn('set is_deleted = true', str(connection.execute.call_args_list[-1].args[0]))
+
+    def test_database_inbox_missing_private_copy_is_not_found(self):
+        """他人、已删除与不存在的消息统一返回 404。"""
+        connection = Mock()
+        connection.execute.return_value.mappings.return_value.first.return_value = None
+
+        with self.assertRaises(HTTPException) as error:
+            AccountInboxStore().detail(connection, 'mine', 'private-message')
+
+        self.assertEqual(error.exception.status_code, 404)

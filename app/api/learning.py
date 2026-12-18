@@ -300,11 +300,11 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
 
 def _locked_courses(request: Request, connection, account_id: str) -> set[str] | None:
     """按本人提交依据锁定必做，未接入申请数据时不把未知当作可写。"""
-    store = getattr(request.app.state, 'application_store', None)
-    if store is None:
+    reader = getattr(request.app.state, 'application_reader', None)
+    if reader is None:
         return None
     try:
-        return store.locked_courses(connection, account_id)
+        return reader.locked_courses(connection, account_id)
     except sa.exc.SQLAlchemyError:
         raise HTTPException(503, '等级申请范围暂不可用') from None
 

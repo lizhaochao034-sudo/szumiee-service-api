@@ -1,14 +1,17 @@
 """本人收件箱。收件状态与原消息分开维护，角色不扩大访问范围。"""
 
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
+import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import AuthRoute, Identity, auth_settings, check_origin, me, unavailable
 from app.api.learning_models import ProgressError
+from app.core.accounts import BUSINESS_SCHEMA
 
 router = APIRouter(
     prefix='/api/v1/me/messages', tags=['messages'], route_class=AuthRoute,
@@ -56,6 +59,91 @@ class InboxStore(Protocol):
     def detail(self, connection, account: str, identifier: str) -> InboxDetail: ...
     def mark_read(self, connection, account: str, identifier: str | None) -> None: ...
     def remove(self, connection, account: str, identifier: str) -> None: ...
+
+
+class AccountInboxStore:
+    """通过本人收件关系读取消息，并只更新本人的收件状态。"""
+
+    def counts(self, connection, account: str) -> InboxCount:
+        """统计本人未删除收件中的未读数和总数。"""
+        row = connection.execute(sa.text(f"""
+            select count(*) filter (where received.is_read is false) as count,
+                   count(*) as total
+            from {BUSINESS_SCHEMA}.received_message received
+            where received.account_id = :aid and received.is_deleted is false
+        """), {"aid": account}).mappings().one()
+        return InboxCount(accountId=account, count=row["count"], total=row["total"])
+
+    def list_items(self, connection, account: str, start: int | None, end: int | None,
+                   limit: int | None, offset: int) -> list[InboxItem]:
+        """按本人收件时间分页，数据库秒级时间先换算为 API 毫秒范围。"""
+        filters = []
+        params = {"aid": account, "limit": limit, "offset": offset}
+        if start is not None:
+            filters.append("and message.sent_at * 1000 >= :start_ms")
+            params["start_ms"] = start
+        if end is not None:
+            filters.append("and message.sent_at * 1000 < :end_ms")
+            params["end_ms"] = end
+        rows = connection.execute(sa.text(f"""
+            select message.id, message.title, message.content, message.sent_at,
+                   received.is_read
+            from {BUSINESS_SCHEMA}.received_message received
+            join {BUSINESS_SCHEMA}.message message on message.id = received.message_id
+            where received.account_id = :aid and received.is_deleted is false
+              {' '.join(filters)}
+            order by message.sent_at desc, message.id desc
+            limit :limit offset :offset
+        """), params).mappings().all()
+        return [_inbox_item(row) for row in rows]
+
+    def detail(self, connection, account: str, identifier: str) -> InboxDetail:
+        """只读取本人未删除收件及其关联原文。"""
+        row = connection.execute(sa.text(f"""
+            select message.id, message.title, message.content, message.sent_at,
+                   received.is_read
+            from {BUSINESS_SCHEMA}.received_message received
+            join {BUSINESS_SCHEMA}.message message on message.id = received.message_id
+            where received.account_id = :aid and received.message_id = :mid
+              and received.is_deleted is false
+        """), {"aid": account, "mid": identifier}).mappings().first()
+        if row is None:
+            raise HTTPException(404, "消息不存在")
+        return InboxDetail(accountId=account, item=_inbox_item(row), content=row["content"])
+
+    def mark_read(self, connection, account: str, identifier: str | None) -> None:
+        """将本人一条或当前全部有效收件设为已读。"""
+        result = connection.execute(sa.text(f"""
+            update {BUSINESS_SCHEMA}.received_message
+            set is_read = true
+            where account_id = :aid and is_deleted is false
+              and (:mid is null or message_id = :mid)
+        """), {"aid": account, "mid": identifier})
+        if identifier is not None and result.rowcount == 0:
+            raise HTTPException(404, "消息不存在")
+
+    def remove(self, connection, account: str, identifier: str) -> None:
+        """软删除本人收件副本，不修改原消息或其他收件人。"""
+        result = connection.execute(sa.text(f"""
+            update {BUSINESS_SCHEMA}.received_message
+            set is_deleted = true
+            where account_id = :aid and message_id = :mid and is_deleted is false
+        """), {"aid": account, "mid": identifier})
+        if result.rowcount == 0:
+            raise HTTPException(404, "消息不存在")
+
+
+def _inbox_item(row: sa.RowMapping) -> InboxItem:
+    """将数据库消息转换为接口列表摘要与 Unix 毫秒时间。"""
+    content = row["content"]
+    timestamp = int(Decimal(str(row["sent_at"])) * 1000)
+    return InboxItem(
+        id=str(row["id"]),
+        title=row["title"],
+        summary=content.strip()[:160],
+        sentAtMs=timestamp,
+        unread=not row["is_read"],
+    )
 
 
 @contextmanager

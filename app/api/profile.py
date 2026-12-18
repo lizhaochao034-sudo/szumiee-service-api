@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import AuthRoute, Identity, auth_settings, identity, me
 from app.core.accounts import BUSINESS_SCHEMA
-from app.api.certification import ApplicationStore, CurrentApplication, LevelKey
+from app.api.certification import ApplicationReader, CurrentApplication, LevelKey
 from app.api.learning_models import ProgressError
 
 router = APIRouter(
@@ -67,6 +67,8 @@ class AccountProfileStore:
 
 def granted_levels(records: list[CurrentApplication]) -> list[LevelKey] | None:
     """按认定顺序返回已生效的等级；同级多条或未知结论不能视为未认定。"""
+    if any(record.level is None for record in records):
+        return None
     statuses = {record.level: record.status for record in records}
     if len(statuses) != len(records) or 'unknown' in statuses.values():
         return None
@@ -79,7 +81,7 @@ def read_profile(request: Request, user: Identity = Depends(me)) -> MyProfile:
     if request.query_params:
         raise HTTPException(422, '个人资料不接受查询参数')
     store: ProfileStore | None = getattr(request.app.state, 'profile_store', None)
-    applications: ApplicationStore | None = getattr(request.app.state, 'application_store', None)
+    applications: ApplicationReader | None = getattr(request.app.state, 'application_reader', None)
     if store is None:
         raise HTTPException(503, '个人资料暂不可用')
     _, engine, _, _ = auth_settings(request)

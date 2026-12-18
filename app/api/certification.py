@@ -1,7 +1,7 @@
 """按本人在读的路线要求核对课程条件，并在申请时保留逐课依据。"""
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal, Protocol
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 import sqlalchemy as sa
 
 from app.api.auth import AuthRoute, check_origin
-from app.api.learning import ACCOUNT_COMPLETIONS, LEVELS, SCHEMA, _lock_progress, current_account
+from app.api.learning import ACCOUNT_COMPLETIONS, LEVELS, LEVEL_ALIASES, SCHEMA, _lock_progress, current_account
 from app.api.learning_models import InvalidProgress, ProgressError
 from app.core import accounts
 
@@ -278,8 +278,8 @@ class CurrentApplication(BaseModel):
     """当前办理进度，无法对应明确结论时保留记录并禁止重复申请。"""
 
     id: str
-    level: LevelKey
-    submittedAt: AwareDatetime
+    level: LevelKey | None
+    submittedAt: AwareDatetime | None
     status: Literal['pendingMinister', 'pendingAdmin', 'granted', 'unknown']
 
 
@@ -323,6 +323,84 @@ class ApplicationStore(Protocol):
 
     def create(self, connection, body: ApplyLevel, assignment: RouteAssignment,
                evidence: tuple[CourseCondition, ...]) -> LevelReceipt: ...
+
+
+class ApplicationReader(Protocol):
+    """在本人只读快照中提供当前认定状态与申请锁定范围。"""
+
+    def current(self, connection, account_id: str) -> list[CurrentApplication]: ...
+
+    def locked_courses(self, connection, account_id: str) -> set[str] | None: ...
+
+
+class AccountApplicationReader:
+    """从现有认定表只读本人办理状态和申请时记录的课程范围。"""
+
+    def current(self, connection, account_id: str) -> list[CurrentApplication]:
+        """按会话账号读取认定记录，不以不认识的状态推导通过或未申请。"""
+        rows = connection.execute(sa.text(f"""
+            select c.certification_id as id, c.level, c.submitted_at,
+                   c.status, c.minister_at, c.admin_at,
+                   exists (
+                       select 1 from {SCHEMA}.account_certifications granted
+                       where granted.account_id = c.student_id
+                         and granted.level = c.level
+                         and granted.granted is true
+                   ) as granted
+            from {SCHEMA}.certification c
+            where c.student_id = :aid
+            order by c.submitted_at nulls last, c.certification_id
+        """), {"aid": account_id}).mappings().all()
+        return [_current_application(row) for row in rows]
+
+    def locked_courses(self, connection, account_id: str) -> set[str] | None:
+        """锁定待办理申请的逐课材料；证据缺失时返回未知而不放开写入。"""
+        pending = connection.execute(sa.text(f"""
+            select certification_id
+            from {SCHEMA}.certification
+            where student_id = :aid and status = 'submitted'
+            order by certification_id
+        """), {"aid": account_id}).scalars().all()
+        if not pending:
+            return set()
+
+        evidence_query = sa.text(f"""
+            select certification_id, student_id, course_id
+            from {SCHEMA}.certification_application_material
+            where student_id = :aid and certification_id in :ids
+            order by certification_id, course_id
+        """).bindparams(sa.bindparam("ids", expanding=True))
+        rows = connection.execute(evidence_query, {"aid": account_id, "ids": pending}).mappings().all()
+        recorded = {str(row["certification_id"]) for row in rows}
+        if not rows or recorded != {str(identifier) for identifier in pending}:
+            return None
+        courses = {str(row["course_id"]) for row in rows}
+        if any(not course_id.strip() for course_id in courses):
+            return None
+        return courses
+
+
+def _current_application(row: sa.RowMapping) -> CurrentApplication:
+    """将数据库时间戳及办理字段映射为对外状态，不补造缺失时间。"""
+    source_level = str(row["level"])
+    level = LEVEL_ALIASES.get(source_level)
+    if row["granted"] is True:
+        result = "granted"
+    elif row["status"] == "submitted" and row["minister_at"] is None:
+        result = "pendingMinister"
+    elif row["status"] == "submitted" and row["minister_at"] is not None and row["admin_at"] is None:
+        result = "pendingAdmin"
+    else:
+        result = "unknown"
+
+    submitted_at = row["submitted_at"]
+    return CurrentApplication(
+        id=str(row["id"]),
+        level=level,
+        submittedAt=(datetime.fromtimestamp(int(submitted_at) / 1000, tz=timezone.utc)
+                     if submitted_at is not None else None),
+        status=result,
+    )
 
 
 def apply_level(connection, account_id: str, body: ApplyLevel, store: ApplicationStore | None) -> LevelReceipt:
@@ -501,14 +579,14 @@ def read_certificates(request: Request) -> MyCertificates:
 def read_applications(request: Request) -> MyApplications:
     """读取本人申请和已认证记录，未启用适配时不能据空列表判断可申请。"""
     account_id = _applicant(request)
-    store = getattr(request.app.state, 'application_store', None)
-    if not store:
+    reader = getattr(request.app.state, 'application_reader', None)
+    if not reader:
         return MyApplications(accountId=account_id, available=False, items=[])
     try:
         with accounts.engine_for(request.app.state.settings).connect() as connection:
-            connection.exec_driver_sql('set transaction read only')
-            return MyApplications(accountId=account_id, available=True, items=store.current(connection, account_id))
-    except sa.exc.SQLAlchemyError:
+            connection.exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            return MyApplications(accountId=account_id, available=True, items=reader.current(connection, account_id))
+    except (sa.exc.SQLAlchemyError, ValidationError, ValueError, OverflowError):
         raise HTTPException(503, '申请状态暂不可用') from None
 
 

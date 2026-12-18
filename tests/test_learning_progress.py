@@ -200,7 +200,7 @@ class LearningProgressTests(unittest.TestCase):
         connection = SimpleNamespace(execute=lambda *_: None)
         engine = SimpleNamespace(begin=lambda: nullcontext(connection))
         store = SimpleNamespace(locked_courses=lambda *_: locked) if locked is not None else None
-        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=None, application_store=store)))
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=None, application_reader=store)))
         response = learning.Response()
         args = (learning.CompletionBody(completed=target, expectedVersion=expected_version), request, response)
         with patch.object(learning, "current_account", return_value="student"), patch.object(

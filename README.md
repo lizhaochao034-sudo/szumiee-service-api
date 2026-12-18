@@ -124,8 +124,8 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `app/api/learning.py` | 学习进度读写；等级申请后对应必做锁定，未接入申请来源时必做只读 |
 | `app/api/plans.py` | 本人四层规划；未接入存储时返回 503，隔离适配仅用于合成样本 |
 | `app/api/todos.py` | 本人待办筛选、增改、勾选、删除与撤销；关联任务共用学习进度，未配置存储时返回 503 |
-| `app/api/messages.py` | 本人收件、计数、详情、已读和移除副本；仅注入隔离适配，未接入返回 503 |
-| `app/api/profile.py` | 本人九项只读档案；只在隔离联调注入资料适配，未接入返回 503，认定来源缺失时等级待核对 |
+| `app/api/messages.py` | 按 `zg.received_message` 读取本人收件；已读和移除只更新本人的收件副本 |
+| `app/api/profile.py` | 本人九项只读档案接入 `zg.account`；认定等级复用只读认定适配，来源异常返回 503 |
 | `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
 | `app/api/chat_history.py` | 本人会话标题搜索与只读详情；仅隔离适配提供截止时刻，超期不读正文，未接入返回 503 |
 | `app/api/homework.py` | HW-01 申请直传，HW-02 保存与重开，HW-03 按已存版本提交。写入需携带 LP-01 的 `draftScope`，换号冲突返回 409 |

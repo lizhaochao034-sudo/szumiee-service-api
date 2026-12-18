@@ -6,12 +6,12 @@
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
-from app.api.certification import router as certification_router
+from app.api.certification import AccountApplicationReader, router as certification_router
 from app.api.health import router as health_router
 from app.api.history import router as history_router
 from app.api.homework import router as homework_router
 from app.api.learning import router as learning_router
-from app.api.messages import router as messages_router
+from app.api.messages import AccountInboxStore, router as messages_router
 from app.api.profile import router as profile_router
 from app.api.achievements import router as achievements_router
 from app.api.chat_history import router as chat_history_router
@@ -41,6 +41,8 @@ app.include_router(health_router)
 app.state.settings = settings
 if AUTH_MODE == 'account':
     app.state.profile_store = AccountProfileStore()
+    app.state.application_reader = AccountApplicationReader()
+    app.state.inbox_store = AccountInboxStore()
 app.include_router(auth_router)
 app.include_router(learning_router)
 app.include_router(plans_router)

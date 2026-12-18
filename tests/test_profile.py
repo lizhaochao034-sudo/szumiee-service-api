@@ -73,11 +73,11 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profile.accountId, self.user.id)
         self.assertIsNone(profile.studentNumber)
         self.assertIsNone(profile.engineerLevels)
-        self.state.application_store = MagicMock()
-        self.state.application_store.current.return_value = [record('basic', 'granted')]
+        self.state.application_reader = MagicMock()
+        self.state.application_reader.current.return_value = [record('basic', 'granted')]
         self.assertEqual(read_profile(self.request, self.user).engineerLevels, ['basic'])
         self.state.profile_store.read.assert_called_with(connection, self.user.id)
-        self.state.application_store.current.assert_called_once_with(connection, self.user.id)
+        self.state.application_reader.current.assert_called_once_with(connection, self.user.id)
         self.state.profile_store.read.side_effect = SQLAlchemyError('sample')
         with self.assertRaises(HTTPException) as error:
             read_profile(self.request, self.user)
