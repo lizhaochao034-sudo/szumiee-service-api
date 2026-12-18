@@ -148,21 +148,33 @@ def identity(row) -> Identity:
     """从账号记录构造对外身份信息。
 
     Args:
-        row: 含账号 ID、姓名和当前角色列表的数据库记录。
+        row: 含账号 ID、展示名、角色及当前职责标记的数据库记录。
 
     Returns:
-        保留原首角色，并附带当前培养职责的身份对象。
+        保留兼容角色，并附带数据库确认的当前培养职责。
     """
     roles = row["roles"] or []
+    active_duties = set(row.get("active_duty_kinds") or [])
     menu_scopes = ["student"]
-    if "ta" in roles:
+    has_ta = (
+        "ta" in roles or "ta" in active_duties or row.get("has_active_ta_assignment", False)
+    )
+    has_head = (
+        "department_head" in roles
+        or "mgmt" in roles
+        or "department_head" in active_duties
+    )
+    if has_ta:
         menu_scopes.append("ta")
-    if "department_head" in roles or "mgmt" in roles:
+    if has_head:
         menu_scopes.append("department_head")
+    role = roles[0] if roles else next(
+        (scope for scope in menu_scopes if scope != "student"), "student"
+    )
     return Identity(
         id=str(row["account_id"]),
         name=row["name"],
-        role=roles[0] if roles else "student",
+        role=role,
         menu_scopes=menu_scopes,
     )
 

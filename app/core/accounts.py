@@ -1,8 +1,7 @@
-"""为业务账号表和独立认证表提供统一的账号与会话操作。
+"""为培养业务账号与独立认证表提供统一的认证查询。
 
-AUTH_MODE 为 account 时使用业务账号表，否则使用独立认证表。
-此模块声明运行时需要的列并执行查询或更新，不负责建表；会话写入的
-事务提交与回滚由调用方管理。
+业务账号的登录信息和职责位于 PostgreSQL 复合字段中；独立认证表使用
+扁平列。此模块不创建或迁移数据库结构。
 """
 
 import os
@@ -22,15 +21,11 @@ IDENTITY_COLUMNS = ("account_id", "name", "roles")
 
 
 def _business_table() -> sa.Table:
-    """业务账号表：主键为文本，含登录名、密码哈希、角色与当前会话。"""
+    """声明业务账号主键和会话列，复合字段由专用 SQL 读取。"""
     return sa.Table(
         "account",
         sa.MetaData(),
         sa.Column("account_id", sa.Text(), primary_key=True),
-        sa.Column("username", sa.Text()),
-        sa.Column("name", sa.Text()),
-        sa.Column("password_hash", sa.Text()),
-        sa.Column("roles", ARRAY(sa.Text())),
         sa.Column("session_id", sa.Uuid()),
         schema=BUSINESS_SCHEMA,
     )
@@ -56,6 +51,50 @@ def table() -> sa.Table:
     return _business_table() if AUTH_MODE == "account" else _auth_table()
 
 
+def _is_business_account(table: sa.Table) -> bool:
+    """判断是否使用实际的培养业务账号表。"""
+    return table.name == "account" and table.schema == BUSINESS_SCHEMA and AUTH_MODE == "account"
+
+
+def _business_account_query(
+    connection, table: sa.Table, selection: str, predicate: str
+) -> sa.TextClause:
+    """构造引用数据库账号复合字段的查询。"""
+    preparer = connection.dialect.identifier_preparer
+    qualified_table = f"{preparer.quote_schema(table.schema)}.{preparer.quote(table.name)}"
+    return sa.text(f"""
+        SELECT {selection}
+        FROM {qualified_table}
+        WHERE {predicate}
+    """)
+
+
+def _business_identity_select(connection, table: sa.Table, predicate: str) -> sa.TextClause:
+    """读取账号展示名及当前生效的培养职责。"""
+    preparer = connection.dialect.identifier_preparer
+    qualified_table = f"{preparer.quote_schema(table.schema)}.{preparer.quote(table.name)}"
+    personal_column = preparer.quote("personal")
+    duties_column = preparer.quote("职务")
+    return sa.text(f"""
+        SELECT account_id,
+               COALESCE(({personal_column}).name, '') AS name,
+               COALESCE(roles, ARRAY[]::text[]) AS roles,
+               ARRAY(
+                   SELECT (active_duty).kind::text
+                   FROM unnest(({duties_column}).active) AS active_duty
+               ) AS active_duty_kinds,
+               EXISTS (
+                   SELECT 1
+                   FROM unnest(({duties_column})."TA") AS ta_assignment
+                   WHERE (ta_assignment).started_at <= CURRENT_TIMESTAMP
+                     AND ((ta_assignment).ended_at IS NULL
+                          OR (ta_assignment).ended_at > CURRENT_TIMESTAMP)
+               ) AS has_active_ta_assignment
+        FROM {qualified_table}
+        WHERE {predicate}
+    """)
+
+
 # 账号查询与会话更新。
 def password_hash_of(connection, table: sa.Table, username: str) -> str | None:
     """按登录名读取账号的密码哈希。
@@ -68,6 +107,15 @@ def password_hash_of(connection, table: sa.Table, username: str) -> str | None:
     Returns:
         存储的哈希；没有匹配的登录名时返回 None。
     """
+    if _is_business_account(table):
+        query = _business_account_query(
+            connection,
+            table,
+            '("login").password_hash',
+            '("login").username = :username',
+        )
+        return connection.scalar(query, {"username": username})
+
     return connection.scalar(sa.select(table.c.password_hash).where(table.c.username == username))
 
 
@@ -84,6 +132,27 @@ def claim_session(connection, table: sa.Table, username: str, expected_hash: str
     Returns:
         更新后的账号标识、姓名和角色；账号或哈希不再匹配时返回 None。
     """
+    if _is_business_account(table):
+        preparer = connection.dialect.identifier_preparer
+        qualified_table = f"{preparer.quote_schema(table.schema)}.{preparer.quote(table.name)}"
+        account_id = connection.execute(
+            sa.text(f"""
+                UPDATE {qualified_table}
+                SET session_id = :session_id
+                WHERE ("login").username = :username
+                  AND ("login").password_hash = :expected_hash
+                RETURNING account_id
+            """),
+            {
+                "session_id": session_id,
+                "username": username,
+                "expected_hash": expected_hash,
+            },
+        ).scalar_one_or_none()
+        if account_id is None:
+            return None
+        return identity_by_session(connection, table, account_id, session_id)
+
     # 把哈希纳入更新条件，避免密码在校验后、写会话前变更仍能登录。
     return connection.execute(
         sa.update(table)
@@ -105,6 +174,17 @@ def identity_by_session(connection, table: sa.Table, account_id, session_id) -> 
     Returns:
         匹配的账号标识、姓名和角色；没有匹配记录时返回 None。
     """
+    if _is_business_account(table):
+        query = _business_identity_select(
+            connection,
+            table,
+            "account_id = :account_id AND session_id = :session_id",
+        )
+        return connection.execute(
+            query,
+            {"account_id": account_id, "session_id": session_id},
+        ).mappings().one_or_none()
+
     return connection.execute(
         sa.select(*[table.c[name] for name in IDENTITY_COLUMNS]).where(
             table.c.account_id == account_id, table.c.session_id == session_id
