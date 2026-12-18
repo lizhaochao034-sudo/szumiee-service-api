@@ -1,0 +1,159 @@
+"""从业务库当前职责、选课与课程目录读取助教和部长学生视图。"""
+
+import sqlalchemy as sa
+
+from app.api.learning import LEVEL_ALIASES
+from app.api.mgmt_students import (
+    ManagementAttentionSource,
+    ManagementCourseAssignment,
+    ManagementMatrixAssignment,
+)
+from app.api.students import AssignmentRow, ChapterCounts
+from app.core.accounts import BUSINESS_SCHEMA
+
+
+_ACCOUNT_COMPLETION = """
+    left join lateral (
+        select case when count(*) = 1 then bool_or(entry.completed) end as completed
+        from unnest((member.learning).courses) as entry
+        where entry.course_id = c.course_id
+    ) completion on true
+"""
+
+
+def _qualified_schema(connection) -> str:
+    """按当前数据库方言安全引用业务 schema 名。"""
+    return connection.dialect.identifier_preparer.quote_schema(BUSINESS_SCHEMA)
+
+
+class AccountStudentStore:
+    """按助教当前同课程分配读取学员课程和必做章节统计。"""
+
+    def assignments(self, connection, tutor: str, student: str | None) -> list[AssignmentRow]:
+        """读取本人负责课程的学员；没有位置与风险来源时保留未知。"""
+        schema = _qualified_schema(connection)
+        student_filter = ''
+        params = {'tutor_id': tutor}
+        if student is not None:
+            student_filter = 'and e.account_id = :student_id'
+            params['student_id'] = student
+        rows = connection.execute(sa.text(f"""
+            select c.course_id as id, c.name, c.level,
+                   completion.completed,
+                   null::boolean as active,
+                   null::text as chapter,
+                   null::timestamptz as updated_at,
+                   null::text as status,
+                   member.account_id as student_id,
+                   coalesce((member.personal).name, '') as student_name
+            from {schema}.current_tutors ct
+            join {schema}.enrollment e
+              on e.account_id = ct.student_account_id
+             and e.course_id = ct.course_id
+            join {schema}.account member on member.account_id = e.account_id
+            join {schema}.course c on c.course_id = e.course_id
+            {_ACCOUNT_COMPLETION}
+            where ct.tutor_account_id = :tutor_id
+              {student_filter}
+            order by member.account_id, c.name, c.course_id
+        """), params).mappings().all()
+        return [AssignmentRow.model_validate(row) for row in rows]
+
+    def chapters(self, connection, tutor: str, student: str, course: str) -> list[ChapterCounts]:
+        """按当前助教、学员和同课程关系读取必做完成数。"""
+        schema = _qualified_schema(connection)
+        rows = connection.execute(sa.text(f"""
+            select chapter.chapter_id as id, chapter.name,
+                   chapter.no::text as number,
+                   count(distinct task.task_id) filter (
+                       where task.requirement = 'required'
+                   ) as total,
+                   count(distinct task.task_id) filter (
+                       where task.requirement = 'required' and progress.done is true
+                   ) as done
+            from {schema}.current_tutors ct
+            join {schema}.enrollment e
+              on e.account_id = ct.student_account_id
+             and e.course_id = ct.course_id
+            join {schema}.chapter chapter on chapter.course_id = e.course_id
+            left join {schema}.task task
+              on task.course_id = chapter.course_id
+             and task.chapter_id = chapter.chapter_id
+            left join {schema}.task_progress progress
+              on progress.account_id = e.account_id
+             and progress.course_id = chapter.course_id
+             and progress.chapter_id = chapter.chapter_id
+             and progress.task_id = task.task_id
+            where ct.tutor_account_id = :tutor_id
+              and ct.student_account_id = :student_id
+              and ct.course_id = :course_id
+            group by chapter.chapter_id, chapter.name, chapter.no, chapter.pos
+            order by chapter.pos, chapter.chapter_id
+        """), {'tutor_id': tutor, 'student_id': student, 'course_id': course}).mappings().all()
+        return [ChapterCounts.model_validate(row) for row in rows]
+
+
+class AccountManagementStudentStore:
+    """按当前部长范围、选课及账号完成位读取学生概览和课程矩阵。"""
+
+    def _assignments(self, connection, manager_id: str) -> list[dict]:
+        """读取部长范围内的选课；没有显式在学标记时不猜测进度状态。"""
+        schema = _qualified_schema(connection)
+        rows = connection.execute(sa.text(f"""
+            select member.account_id as student_id,
+                   coalesce((member.personal).name, '') as student_name,
+                   c.course_id as course_id, c.name as course_name, c.level,
+                   completion.completed
+            from {schema}.current_staff_scope css
+            join {schema}.enrollment e on e.account_id = css.member_account_id
+            join {schema}.account member on member.account_id = e.account_id
+            join {schema}.course c on c.course_id = e.course_id
+            {_ACCOUNT_COMPLETION}
+            where css.staff_account_id = :manager_id
+              and css.scope = 'department_head'
+            order by member.account_id, c.course_id
+        """), {'manager_id': manager_id}).mappings().all()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _phase(level: str | None) -> str | None:
+        """只把数据库中明确的课程等级映射为阶段键。"""
+        return LEVEL_ALIASES.get(level) if level is not None else None
+
+    @staticmethod
+    def _state(completed: bool | None) -> str:
+        """仅将账号明确记录的完成状态视为完成，其余状态保持待核对。"""
+        return '已完成' if completed is True else '待核对'
+
+    def assignments(self, connection, manager_id: str) -> list[ManagementCourseAssignment]:
+        """返回部长范围内的学员课程状态。"""
+        return [ManagementCourseAssignment(
+            studentId=row['student_id'], courseId=row['course_id'],
+            phase=self._phase(row['level']), state=self._state(row['completed']),
+        ) for row in self._assignments(connection, manager_id)]
+
+    def matrix(self, connection, manager_id: str) -> list[ManagementMatrixAssignment]:
+        """返回部长范围内按课程展开的矩阵记录。"""
+        return [ManagementMatrixAssignment(
+            studentId=row['student_id'], studentName=row['student_name'],
+            courseId=row['course_id'], courseName=row['course_name'],
+            phase=self._phase(row['level']), state=self._state(row['completed']),
+        ) for row in self._assignments(connection, manager_id)]
+
+    def attention(self, connection, manager_id: str) -> list[ManagementAttentionSource]:
+        """返回真实名册中的未知关注状态，不从完成率或日期推导风险。"""
+        students = {}
+        for row in self._assignments(connection, manager_id):
+            student_id = row['student_id']
+            student_name = row['student_name']
+            if student_id in students and students[student_id] != student_name:
+                raise ValueError('部长名册中的学员姓名来源冲突')
+            students[student_id] = student_name
+        return [ManagementAttentionSource(
+            studentId=student_id,
+            studentName=student_name,
+            status=None,
+            updatedAt=None,
+            studyStatus='待核对',
+            studyingCourses=[],
+        ) for student_id, student_name in sorted(students.items())]

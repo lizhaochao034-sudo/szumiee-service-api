@@ -233,7 +233,9 @@ class ManagementStudentTests(unittest.TestCase):
         self.assertEqual(result.statusCounts.model_dump(), {
             'completed': 1, 'inProgress': 1, 'notStarted': 1, 'unknown': 1,
         })
-        self.store.assignments.assert_called_once()
+        self.store.assignments.assert_called_once_with(
+            self.engine.connect.return_value.__enter__.return_value, 'manager'
+        )
 
     def test_empty_management_scope_returns_zero_counts(self):
         self.store.assignments.return_value = []
@@ -417,6 +419,9 @@ class ManagementStudentTests(unittest.TestCase):
                 ]},
             ],
         })
+        self.store.matrix.assert_called_once_with(
+            self.engine.connect.return_value.__enter__.return_value, 'manager'
+        )
 
         self.request.query_params = QueryParams('phase=basic')
         result = read_management_student_matrix(self.request, phase='basic', user=self.user)

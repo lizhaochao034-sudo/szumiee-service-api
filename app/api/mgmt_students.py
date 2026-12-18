@@ -37,9 +37,9 @@ class ManagementCourseAssignment(BaseModel):
 class ManagementStudentStore(Protocol):
     """由已核实的数据适配层提供当前培养范围内的课程记录。"""
 
-    def assignments(self, connection) -> list[ManagementCourseAssignment]: ...
+    def assignments(self, connection, manager_id: str) -> list[ManagementCourseAssignment]: ...
 
-    def matrix(self, connection) -> list['ManagementMatrixAssignment']: ...
+    def matrix(self, connection, manager_id: str) -> list['ManagementMatrixAssignment']: ...
 
     def learning_progress(self, connection, manager_id: str, student_id: str) -> dict | None:
         """只返回授权学员当前选课版本的最小学习树；范围外学员返回 None。"""
@@ -351,7 +351,7 @@ def read_management_student_overview(
     try:
         with engine.connect() as connection:
             connection.exec_driver_sql('set transaction isolation level repeatable read, read only')
-            source = store.assignments(connection)
+            source = store.assignments(connection, user.id)
             rows = [ManagementCourseAssignment.model_validate(row) for row in source]
     except (SQLAlchemyError, ValidationError, TypeError):
         raise unavailable() from None
@@ -423,7 +423,7 @@ def read_management_student_matrix(
     try:
         with engine.connect() as connection:
             connection.exec_driver_sql('set transaction isolation level repeatable read, read only')
-            source = matrix_reader(connection)
+            source = matrix_reader(connection, user.id)
             rows = [ManagementMatrixAssignment.model_validate(row) for row in source]
     except (SQLAlchemyError, ValidationError, TypeError):
         raise unavailable() from None

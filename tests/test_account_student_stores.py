@@ -1,0 +1,117 @@
+"""验证业务账号学生适配器的映射、范围条件和未知状态处理。"""
+
+import unittest
+from unittest.mock import MagicMock
+
+from app.api.account_student_stores import AccountManagementStudentStore, AccountStudentStore
+
+
+class AccountStudentStoreTests(unittest.TestCase):
+    """用脱敏查询结果确认账号学生视图不推断缺失业务字段。"""
+
+    def setUp(self):
+        self.connection = MagicMock()
+        self.connection.dialect.identifier_preparer.quote_schema.return_value = '"zg"'
+
+    def set_rows(self, rows):
+        self.connection.execute.return_value.mappings.return_value.all.return_value = rows
+
+    def query_and_params(self):
+        query, params = self.connection.execute.call_args.args
+        return str(query), params
+
+    def test_tutor_assignments_bind_actor_and_leave_unknown_fields_empty(self):
+        self.set_rows([{
+            'id': 'course-1', 'name': '基础课程', 'level': 'basic', 'completed': False,
+            'active': None, 'chapter': None, 'updated_at': None, 'status': None,
+            'student_id': 'student-1', 'student_name': '样本学员',
+        }])
+
+        rows = AccountStudentStore().assignments(self.connection, 'tutor-1', None)
+
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0].active)
+        self.assertIsNone(rows[0].chapter)
+        self.assertIsNone(rows[0].updated_at)
+        self.assertIsNone(rows[0].status)
+        query, params = self.query_and_params()
+        self.assertIn('current_tutors', query)
+        self.assertIn('e.course_id = ct.course_id', query)
+        self.assertEqual(params, {'tutor_id': 'tutor-1'})
+
+        AccountStudentStore().assignments(self.connection, 'tutor-1', 'student-2')
+        query, params = self.query_and_params()
+        self.assertIn('and e.account_id = :student_id', query)
+        self.assertEqual(params, {'tutor_id': 'tutor-1', 'student_id': 'student-2'})
+
+    def test_tutor_detail_rechecks_student_course_and_counts_required_tasks(self):
+        self.set_rows([{
+            'id': 'chapter-1', 'name': '第一章', 'number': '1', 'total': 2, 'done': 1,
+        }])
+
+        chapters = AccountStudentStore().chapters(
+            self.connection, 'tutor-1', 'student-1', 'course-1',
+        )
+
+        self.assertEqual((chapters[0].done, chapters[0].total), (1, 2))
+        query, params = self.query_and_params()
+        self.assertIn('current_tutors', query)
+        self.assertIn("task.requirement = 'required'", query)
+        self.assertIn('ct.student_account_id = :student_id', query)
+        self.assertEqual(params, {
+            'tutor_id': 'tutor-1', 'student_id': 'student-1', 'course_id': 'course-1',
+        })
+
+    def test_management_range_binds_manager_and_maps_only_explicit_completion(self):
+        self.set_rows([
+            {'student_id': 'a', 'student_name': '甲', 'course_id': 'c1',
+             'course_name': '初阶课程', 'level': '初阶', 'completed': True},
+            {'student_id': 'b', 'student_name': '乙', 'course_id': 'c1',
+             'course_name': '初阶课程', 'level': 'basic', 'completed': False},
+            {'student_id': 'c', 'student_name': '丙', 'course_id': 'other',
+             'course_name': '未映射课程', 'level': 'unknown', 'completed': None},
+        ])
+
+        store = AccountManagementStudentStore()
+        rows = store.assignments(self.connection, 'manager-1')
+
+        self.assertEqual([row.state for row in rows], ['已完成', '待核对', '待核对'])
+        self.assertEqual([row.phase for row in rows], ['basic', 'basic', None])
+        query, params = self.query_and_params()
+        self.assertIn('current_staff_scope', query)
+        self.assertIn('css.staff_account_id = :manager_id', query)
+        self.assertIn("css.scope = 'department_head'", query)
+        self.assertIn('e.account_id = css.member_account_id', query)
+        self.assertEqual(params, {'manager_id': 'manager-1'})
+
+    def test_management_attention_keeps_risk_and_activity_unknown(self):
+        self.set_rows([
+            {'student_id': 'a', 'student_name': '甲', 'course_id': 'c1',
+             'course_name': '课程一', 'level': 'basic', 'completed': False},
+            {'student_id': 'a', 'student_name': '甲', 'course_id': 'c2',
+             'course_name': '课程二', 'level': 'mid', 'completed': True},
+        ])
+
+        rows = AccountManagementStudentStore().attention(self.connection, 'manager-1')
+
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0].status)
+        self.assertIsNone(rows[0].updatedAt)
+        self.assertEqual(rows[0].studyStatus, '待核对')
+        self.assertEqual(rows[0].studyingCourses, [])
+
+    def test_management_matrix_preserves_database_names_and_phase(self):
+        self.set_rows([{
+            'student_id': 'student-1', 'student_name': '样本学员',
+            'course_id': 'course-1', 'course_name': '初阶课程',
+            'level': '初阶', 'completed': True,
+        }])
+
+        rows = AccountManagementStudentStore().matrix(self.connection, 'manager-1')
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0].studentName, rows[0].courseName), ('样本学员', '初阶课程'))
+        self.assertEqual((rows[0].phase, rows[0].state), ('basic', '已完成'))
+        query, params = self.query_and_params()
+        self.assertIn('current_staff_scope', query)
+        self.assertEqual(params, {'manager_id': 'manager-1'})
