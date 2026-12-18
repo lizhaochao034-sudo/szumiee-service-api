@@ -334,7 +334,7 @@ class ApplicationReader(Protocol):
 
 
 class AccountApplicationReader:
-    """从现有认定表只读本人办理状态和申请时记录的课程范围。"""
+    """只读本人申请状态；授予汇总仅用于确认已认证，不替代单份申请状态。"""
 
     def current(self, connection, account_id: str) -> list[CurrentApplication]:
         """按会话账号读取认定记录，不以不认识的状态推导通过或未申请。"""
@@ -344,7 +344,6 @@ class AccountApplicationReader:
                    exists (
                        select 1 from {SCHEMA}.account_certifications granted
                        where granted.account_id = c.student_id
-                         and granted.certification_id = c.certification_id
                          and granted.level = c.level
                          and granted.granted is true
                    ) as granted
@@ -387,10 +386,10 @@ def _current_application(row: sa.RowMapping) -> CurrentApplication:
     level = LEVEL_ALIASES.get(source_level)
     if row["status"] == "granted" and row["granted"] is True:
         result = "granted"
-    elif row["status"] == "submitted" and row["granted"] is not True and row["minister_at"] is None:
+    elif row["status"] == "submitted" and row["minister_at"] is None:
         result = "pendingMinister"
-    elif (row["status"] == "submitted" and row["granted"] is not True
-          and row["minister_at"] is not None and row["admin_at"] is None):
+    elif (row["status"] == "submitted" and row["minister_at"] is not None
+          and row["admin_at"] is None):
         result = "pendingAdmin"
     else:
         result = "unknown"
