@@ -14,49 +14,43 @@ class AuthIdentityTests(unittest.TestCase):
         self.assertEqual(result.role, "student")
         self.assertEqual(result.menu_scopes, ["student"])
 
-    def test_active_ta_assignment_adds_ta_scope(self):
+    def test_ta_tag_keeps_personal_learning(self):
         result = identity({
             "account_id": "ta",
             "name": "助教",
-            "roles": [],
-            "active_duty_kinds": [],
-            "has_active_ta_assignment": True,
+            "roles": ["ta"],
         })
 
         self.assertEqual(result.role, "ta")
         self.assertEqual(result.menu_scopes, ["student", "ta"])
 
-    def test_active_head_duty_adds_department_head_scope(self):
+    def test_head_tag_keeps_personal_learning(self):
         result = identity({
             "account_id": "head",
             "name": "部长",
-            "roles": [],
-            "active_duty_kinds": ["department_head"],
-            "has_active_ta_assignment": False,
+            "roles": ["department_head"],
         })
 
         self.assertEqual(result.role, "department_head")
         self.assertEqual(result.menu_scopes, ["student", "department_head"])
 
-    def test_legacy_and_active_duties_are_combined(self):
+    def test_multiple_tags_are_additive_without_duplicates(self):
         result = identity({
             "account_id": "dual",
             "name": "兼任成员",
-            "roles": ["student"],
-            "active_duty_kinds": ["ta", "department_head"],
-            "has_active_ta_assignment": False,
+            "roles": ["student", "ta", "mgmt", "ta", "department_head"],
         })
 
         self.assertEqual(result.role, "student")
         self.assertEqual(result.menu_scopes, ["student", "ta", "department_head"])
 
-    def test_expired_ta_assignment_does_not_add_ta_scope(self):
+    def test_removed_tags_override_existing_assignments(self):
         result = identity({
             "account_id": "former-ta",
             "name": "已结束职责",
             "roles": [],
-            "active_duty_kinds": [],
-            "has_active_ta_assignment": False,
+            "active_duty_kinds": ["ta", "department_head"],
+            "has_active_ta_assignment": True,
         })
 
         self.assertEqual(result.menu_scopes, ["student"])

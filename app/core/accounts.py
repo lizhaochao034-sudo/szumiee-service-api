@@ -1,6 +1,6 @@
 """为培养业务账号与独立认证表提供统一的认证查询。
 
-业务账号的登录信息和职责位于 PostgreSQL 复合字段中；独立认证表使用
+业务账号从复合字段读取登录资料，从 roles 读取权限；独立认证表使用
 扁平列。此模块不创建或迁移数据库结构。
 """
 
@@ -74,22 +74,10 @@ def _business_identity_select(connection, table: sa.Table, predicate: str) -> sa
     preparer = connection.dialect.identifier_preparer
     qualified_table = f"{preparer.quote_schema(table.schema)}.{preparer.quote(table.name)}"
     personal_column = preparer.quote("personal")
-    duties_column = preparer.quote("职务")
     return sa.text(f"""
         SELECT account_id,
                COALESCE(({personal_column}).name, '') AS name,
-               COALESCE(roles, ARRAY[]::text[]) AS roles,
-               ARRAY(
-                   SELECT (active_duty).kind::text
-                   FROM unnest(({duties_column}).active) AS active_duty
-               ) AS active_duty_kinds,
-               EXISTS (
-                   SELECT 1
-                   FROM unnest(({duties_column})."TA") AS ta_assignment
-                   WHERE (ta_assignment).started_at <= CURRENT_TIMESTAMP
-                     AND ((ta_assignment).ended_at IS NULL
-                          OR (ta_assignment).ended_at > CURRENT_TIMESTAMP)
-               ) AS has_active_ta_assignment
+               COALESCE(roles, ARRAY[]::text[]) AS roles
         FROM {qualified_table}
         WHERE {predicate}
     """)
