@@ -6,6 +6,7 @@
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.account_achievements import AccountAchievementStore
 from app.api.account_application_store import AccountApplicationStore
 from app.api.account_notice import AccountNoticeWriter
 from app.api.account_reminder_store import AccountReminderStore
@@ -65,6 +66,7 @@ if AUTH_MODE == 'account':
     app.state.report_notice = notice_writer
     app.state.report_receipts = AccountReportReceiptStore()
     app.state.route_snapshot = AccountRouteSnapshot()
+    app.state.achievement_store = AccountAchievementStore()
     app.state.round_store = AccountRoundStore()
     app.state.reminder_store = AccountReminderStore()
     if settings.material_storage_enabled:
