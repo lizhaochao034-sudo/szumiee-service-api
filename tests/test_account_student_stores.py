@@ -115,3 +115,30 @@ class AccountStudentStoreTests(unittest.TestCase):
         query, params = self.query_and_params()
         self.assertIn('current_staff_scope', query)
         self.assertEqual(params, {'manager_id': 'manager-1'})
+
+    def test_management_homework_uses_current_scope_and_left_joins(self):
+        row = {
+            'scopeStudentId': 'student-1', 'scopeCourseId': 'course-1',
+            'studentId': 'student-1', 'studentName': '样本学员',
+            'submissionId': 'submission-1', 'courseId': 'course-1',
+            'courseName': '初阶课程', 'assignmentName': '课程大作业',
+            'submittedAt': None, 'submissionStatus': 'draft',
+            'materialReviewResult': None, 'presentationResult': None,
+            'schedulePublished': False, 'reportDate': None,
+            'requiredTaskCount': 2, 'completedRequiredTaskCount': 1,
+        }
+        self.set_rows([row])
+
+        rows = AccountManagementStudentStore().homework_status(self.connection, 'manager-1')
+
+        self.assertEqual(rows, [row])
+        query, params = self.query_and_params()
+        self.assertIn('e.submission_id is not null', query)
+        self.assertIn('left join "zg".submission item on item.submission_id = e.submission_id', query)
+        self.assertIn('left join "zg".material_review decision', query)
+        self.assertIn('left join "zg".presentation_schedule schedule', query)
+        self.assertIn('left join "zg".presentation_result outcome', query)
+        self.assertIn("css.scope = 'department_head'", query)
+        self.assertIn("task.requirement = 'required'", query)
+        self.assertIn("at time zone 'Asia/Shanghai'", query)
+        self.assertEqual(params, {'manager_id': 'manager-1'})

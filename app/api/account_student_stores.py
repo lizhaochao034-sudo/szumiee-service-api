@@ -161,3 +161,67 @@ class AccountManagementStudentStore:
             studyStatus='待核对',
             studyingCourses=[],
         ) for student_id, student_name in sorted(students.items())]
+
+    def homework_status(self, connection, manager_id: str) -> list[dict]:
+        """读取部长当前名册内各课程所指向的当轮提交和办理状态。"""
+        schema = _qualified_schema(connection)
+        rows = connection.execute(sa.text(f"""
+            select e.account_id as "scopeStudentId", e.course_id as "scopeCourseId",
+                   item.student_account_id as "studentId",
+                   coalesce((student.personal).name, '') as "studentName",
+                   item.submission_id as "submissionId", item.course_id as "courseId",
+                   course.name as "courseName", assignment.name as "assignmentName",
+                   item.submitted_at as "submittedAt", item.status as "submissionStatus",
+                   decision.result as "materialReviewResult",
+                   outcome.result as "presentationResult",
+                   coalesce(schedule.published, false) as "schedulePublished",
+                   case
+                       when outcome.result is not null
+                           then (outcome.completed_at at time zone 'Asia/Shanghai')::date
+                       when schedule.published
+                           then (schedule.scheduled_at at time zone 'Asia/Shanghai')::date
+                   end as "reportDate",
+                   task_counts.required_count as "requiredTaskCount",
+                   task_counts.completed_count as "completedRequiredTaskCount"
+            from {schema}.current_staff_scope css
+            join {schema}.enrollment e
+              on e.account_id = css.member_account_id
+             and e.course_id = css.course_id
+            left join {schema}.submission item on item.submission_id = e.submission_id
+            left join {schema}.account student on student.account_id = item.student_account_id
+            left join {schema}.course course on course.course_id = item.course_id
+            left join {schema}.material_review decision on decision.submission_id = item.submission_id
+            left join {schema}.presentation_schedule schedule on schedule.submission_id = item.submission_id
+            left join {schema}.presentation_result outcome on outcome.submission_id = item.submission_id
+            left join lateral (
+                select min(work.name) as name
+                from {schema}.member_homework work
+                where work.account_id = item.student_account_id
+                  and work.course_id = item.course_id
+                  and work.assignment_id = item.assignment_id
+                  and work.submission_id = item.submission_id
+            ) assignment on true
+            left join lateral (
+                select count(distinct task.task_id) filter (
+                           where task.requirement = 'required'
+                       ) as required_count,
+                       count(distinct task.task_id) filter (
+                           where task.requirement = 'required' and progress.done is true
+                       ) as completed_count
+                from {schema}.chapter chapter
+                left join {schema}.task task
+                  on task.course_id = chapter.course_id
+                 and task.chapter_id = chapter.chapter_id
+                left join {schema}.task_progress progress
+                  on progress.account_id = e.account_id
+                 and progress.course_id = chapter.course_id
+                 and progress.chapter_id = chapter.chapter_id
+                 and progress.task_id = task.task_id
+                where chapter.course_id = e.course_id
+            ) task_counts on true
+            where css.staff_account_id = :manager_id
+              and css.scope = 'department_head'
+              and e.submission_id is not null
+            order by e.account_id, e.course_id, item.submitted_at, item.submission_id
+        """), {'manager_id': manager_id}).mappings().all()
+        return [dict(row) for row in rows]
