@@ -28,9 +28,8 @@ def upgrade() -> None:
             receipt jsonb NOT NULL CHECK (jsonb_typeof(receipt) = 'object'),
             created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
             PRIMARY KEY (account_id, request_key),
-            FOREIGN KEY (submission_id, account_id, course_id)
-                REFERENCES "{schema}".submission(submission_id, student_account_id, course_id)
-                ON DELETE CASCADE
+            FOREIGN KEY (submission_id)
+                REFERENCES "{schema}".submission(submission_id) ON DELETE CASCADE
         )
     ''')
 

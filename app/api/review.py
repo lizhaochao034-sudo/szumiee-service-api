@@ -15,6 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.auth import AuthRoute, Identity, auth_settings, check_origin, me, unavailable
 from app.api.homework import SaveDraft, check_submission_ready
+from app.api.homework_status import (
+    homework_result, homework_status_values, homework_transition, normalize_homework_status,
+)
 from app.api.learning import SCHEMA, _lock_progress
 from app.api.learning_models import ProgressError
 from app.core.roles import role_match_sql
@@ -183,7 +186,7 @@ SCOPE = COMMON_SCOPE + f"""
 """
 
 ONSITE_SCOPE = COMMON_SCOPE + f"""
-      and item.status = 'scheduled'
+      and item.status in ('scheduled', 'processing', '已排期')
       and exists (select 1 from {SCHEMA}.presentation_schedule plan
                   where plan.submission_id = item.submission_id and plan.published
                     and plan.presentation_ta_account_id = :reviewer)
@@ -219,7 +222,7 @@ def _pending(connection, reviewer: str, submission: str, lock: bool = False, sta
     """), {'reviewer': reviewer, 'submission': submission}).mappings().first()
     if not row:
         raise HTTPException(403, '不在你的负责范围')
-    if row['status'] != status:
+    if normalize_homework_status(row['status']) != status:
         raise HTTPException(409, '该申请已处理')
     return row, Assignment(row['student_account_id'], row['course_id'], row['assignment_id'])
 
@@ -243,13 +246,13 @@ def read_queue(request: Request, user: Identity = Depends(me), status: QueueStat
             with visible as (
                 select item.submission_id as "submissionId", item.student_account_id as "studentId",
                        (student.personal).name as "studentName", item.course_id as "courseId", course.name as "courseName",
-                       item.submitted_at as "submittedAt", item.status,
+                       item.submitted_at as "submittedAt", cast(:queue_status as text) as status,
                        {plan_fields}
                        (select min(work.name) from {SCHEMA}.member_homework work
                         where work.account_id = item.student_account_id and work.course_id = item.course_id
                           and work.assignment_id = item.assignment_id and work.submission_id = item.submission_id
                        ) as "assignmentName"
-                {scope} and item.status = :status
+                {scope} and item.status = any(:statuses)
             ), filtered as (
                 select * from visible where "courseId" = coalesce(cast(:course as text), "courseId")
             ), portion as (
@@ -262,8 +265,8 @@ def read_queue(request: Request, user: Identity = Depends(me), status: QueueStat
                    (select jsonb_agg(courses order by name, id) from courses) as courses,
                    (select jsonb_agg(portion order by {ordering}) from portion) as items
             from filtered
-        """), {'reviewer': user.id, 'course': courseId, 'status': status, 'size': pageSize,
-               'offset': (page - 1) * pageSize}).mappings().one()
+        """), {'reviewer': user.id, 'course': courseId, 'statuses': list(homework_status_values(status)),
+               'queue_status': status, 'size': pageSize, 'offset': (page - 1) * pageSize}).mappings().one()
         items = result['items'] or []
         if any(not item['assignmentName'] for item in items):
             raise unavailable()
@@ -436,10 +439,12 @@ def review_homework(id: str, body: ReviewDecision, request: Request, user: Ident
         if notify is None:
             raise HTTPException(503, '站内通知暂不可用，审核未保存')
         status = 'approved' if passed else 'rejected'
-        params = dict(submission=id, reviewer=user.id, result=body.result, status=status, comment=comment)
+        params = dict(submission=id, reviewer=user.id, result=homework_result(row['status'], passed),
+                      status=homework_transition(row['status'], status), comment=comment,
+                      current_status=row['status'])
         changed = connection.execute(sa.text(f"""
             update {SCHEMA}.submission set status = :status
-            where submission_id = :submission and status = 'review'
+            where submission_id = :submission and status = :current_status
               and exists (select 1 {SCOPE} and item.submission_id = :submission)
         """), params)
         if changed.rowcount != 1:

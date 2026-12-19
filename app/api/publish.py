@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.api.auth import AuthRoute, Identity, auth_settings, me, unavailable
+from app.api.homework_status import homework_status_values
 from app.api.learning import SCHEMA
 from app.api.learning_models import ProgressError
 from app.core.roles import role_match_sql
@@ -115,7 +116,8 @@ def candidates(request: Request, assignmentId: str = Query(min_length=1), user: 
             join {SCHEMA}.account student on student.account_id = item.student_account_id
             join {SCHEMA}.material_review decision on decision.submission_id = item.submission_id
             join {SCHEMA}.assignment work on work.assignment_id = item.assignment_id and work.course_id = item.course_id
-            where item.assignment_id = :assignment and item.status = :status and decision.result = 'pass'
+            where item.assignment_id = :assignment and item.status = any(:statuses)
+              and decision.result = any(:passed_results)
               and exists (select 1 from {SCHEMA}.enrollment enrollment
                           where enrollment.account_id = item.student_account_id and enrollment.course_id = item.course_id
                             and enrollment.submission_id = item.submission_id)
@@ -139,7 +141,8 @@ def candidates(request: Request, assignmentId: str = Query(min_length=1), user: 
         select count(*) as total,
                (select jsonb_agg(candidates order by "approvedAt", "submissionId") from candidates) as items
         from eligible
-    """, assignment=assignmentId, status=status, size=pageSize, offset=(page - 1) * pageSize)
+    """, assignment=assignmentId, statuses=list(homework_status_values('approved')),
+          passed_results=['pass', '通过'], size=pageSize, offset=(page - 1) * pageSize)
     return CandidateList(managerId=user.id, total=result['total'], items=result['items'] or [])
 
 

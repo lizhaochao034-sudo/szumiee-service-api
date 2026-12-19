@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
+from app.api.homework_status import normalize_homework_status
 from app.api.learning import SCHEMA, current_account
 from app.api.learning_models import ProgressError
 from app.api.materials import Assignment, MaterialStore
@@ -113,13 +114,14 @@ def _status(row) -> str:
         return 'passed'
     if row['report_result'] in ('reject', '不通过'):
         return 'rejected'
-    if row['status'] in ('scheduled', '已排期') and row['published']:
+    stage = normalize_homework_status(row['status'])
+    if stage == 'scheduled' and row['published']:
         return 'scheduled'
-    if row['status'] in ('approved', '材料已通过'):
+    if stage == 'approved':
         return 'approved'
-    if row['status'] in ('review', 'submitted', '审核中', '待审核'):
+    if stage == 'review':
         return 'review'
-    return 'rejected' if row['status'] in ('rejected', '未通过') else 'unknown'
+    return 'rejected' if stage == 'rejected' else 'unknown'
 
 
 def _safe_repository(value: str | None) -> str | None:

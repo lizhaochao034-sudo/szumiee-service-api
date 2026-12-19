@@ -17,6 +17,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.api.homework_status import normalize_homework_status
 from app.api.learning_models import InvalidProgress, Progress, ProgressError, UpdatedProgress
 from app.core import accounts
 from app.core.security import COOKIE_NAME, read_token
@@ -193,12 +194,13 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
         """), {"aid": account_id, "cid": course["course_id"],
                 "sid": course["submission_id"]}).mappings().first()
 
+        stage = normalize_homework_status(homework['status']) if homework else None
         report_rejection = None
         if homework and homework['rejected']:
             report_rejection = {'reason': (homework['reason'] or '').strip() or None}
         review_comment = None
         schedule = None
-        if homework and (homework['passed'] or homework['status'] in ('approved', 'rejected', 'scheduled', '已排期')):
+        if homework and (homework['passed'] or stage in ('approved', 'rejected', 'scheduled')):
             review_comment = connection.execute(sa.text(f"""
                 select review.comment from {SCHEMA}.material_review review
                 join {SCHEMA}.submission item using (submission_id)
@@ -207,7 +209,7 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
             """), {'sid': course['submission_id'], 'aid': account_id, 'cid': course['course_id'],
                    'assignment': homework['assignment_id']}).scalar_one_or_none()
 
-        if homework and (homework['passed'] or homework['status'] in ('scheduled', '已排期')):
+        if homework and (homework['passed'] or stage == 'scheduled'):
             schedule = connection.execute(sa.text(f"""
                 select plan.batch as "batchName", (plan.scheduled_at at time zone 'Asia/Shanghai')::date as date,
                        (assistant.personal).name as "assistantName"
@@ -287,10 +289,11 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
                  "submissionId": homework['submission_id'] if homework['is_current'] else None,
                  "name": homework["name"],
                  "reportPassed": homework['passed'], "reportRejection": report_rejection,
-                 "resubmitFrom": (homework['submission_id'] if allow_resubmit and homework['status'] == 'rejected'
-                                  and homework['publication'] in ('published', '已发布') and not homework['passed']
-                                  else None),
-                 "status": homework["status"] or "", "url": "", "reviewComment": review_comment, "schedule": schedule}
+                  "resubmitFrom": (homework['submission_id'] if allow_resubmit and stage == 'rejected'
+                                   and homework['publication'] in ('published', '已发布') and not homework['passed']
+                                   else None),
+                  "status": stage or homework["status"] or "", "url": "", "reviewComment": review_comment,
+                  "schedule": schedule}
                 if homework else None
             ),
             "chapters": chapter_items,

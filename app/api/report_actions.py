@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator
 
 from app.api.auth import AuthRoute, Identity, auth_settings, check_origin, me, unavailable
+from app.api.homework_status import homework_status_values, normalize_homework_status
 from app.api.learning import SCHEMA, _lock_progress
 from app.api.learning_models import ProgressError
 from app.api.publish import BatchAssistant, _read
@@ -165,7 +166,7 @@ def _batch_rows(connection, batch_id):
         raise HTTPException(404, '未找到已发布的批次')
     if len({(row.batch, row.day, row.assignment_id, row.reviewer) for row in rows}) != 1:
         raise HTTPException(409, '批次安排不一致，请先核对')
-    if any(row.status != 'scheduled' for row in rows):
+    if any(normalize_homework_status(row.status) != 'scheduled' for row in rows):
         raise HTTPException(409, '批次已开始办理或已经结束')
     return rows
 
@@ -186,13 +187,14 @@ def _candidates(connection, body):
         join {SCHEMA}.enrollment enrollment on enrollment.account_id = item.student_account_id
           and enrollment.course_id = item.course_id and enrollment.submission_id = item.submission_id
         where item.submission_id = any(:ids) and item.assignment_id = :assignment
-          and item.status = 'approved' and decision.result = 'pass'
+          and item.status = any(:approved_statuses) and decision.result = any(:passed_results)
           and exists (select 1 from {SCHEMA}.member_homework member where member.account_id = item.student_account_id
                       and member.course_id = item.course_id and member.assignment_id = item.assignment_id
                       and member.submission_id = item.submission_id and member.publication = 'published')
           and not exists (select 1 from {SCHEMA}.presentation_schedule plan where plan.submission_id = item.submission_id)
         order by item.submission_id for update of item for share of enrollment, decision, work
-    """), params).mappings().all()
+    """), {**params, 'approved_statuses': list(homework_status_values('approved')),
+           'passed_results': ['pass', '通过']}).mappings().all()
     if [row.id for row in rows] != body.submissionIds or sorted(row.student for row in rows) != students:
         raise HTTPException(409, '名单已变化或存在已排期的申请，请刷新候选名单')
     return rows
@@ -243,7 +245,9 @@ def publish_batch(body: PublishRequest, request: Request, user: Identity = Depen
         """), [dict(id=row.id, batch_id=batch_id, name=body.batchName, day=body.date,
                    manager=user.id, assistant=reviewer) for row in rows])
         changed = connection.execute(sa.text(f"""
-            update {SCHEMA}.submission set status='scheduled' where submission_id = any(:ids) and status='approved'
+            update {SCHEMA}.submission set status = case status
+                    when 'approved' then 'scheduled' when 'minister_approved' then 'processing' end
+            where submission_id = any(:ids) and status in ('approved', 'minister_approved')
         """), {'ids': body.submissionIds})
         if changed.rowcount != len(rows):
             raise HTTPException(409, '名单发生变化，请重新核对')

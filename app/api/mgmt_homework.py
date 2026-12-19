@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import AuthRoute, Identity, auth_settings, me, unavailable
+from app.api.homework_status import normalize_homework_status
 from app.api.learning_models import ProgressError
 
 router = APIRouter(
@@ -109,6 +110,7 @@ def _item(row: ManagementHomeworkSourceRow) -> ManagementHomeworkItem | None:
         if row.submittedAt is None:
             return None
         raise unavailable()
+    submission_status = normalize_homework_status(submission_status) or submission_status
     if row.submittedAt is None:
         raise unavailable()
 

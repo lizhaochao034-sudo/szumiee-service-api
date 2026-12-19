@@ -82,6 +82,32 @@ class ManagementHomeworkTests(unittest.TestCase):
             'set transaction isolation level repeatable read, read only'
         )
 
+    def test_maps_real_statuses_and_chinese_results_to_the_same_steps(self):
+        """真实账号库英文状态与中文审核结果不落成待核对或误判。"""
+        self.reader.return_value = [
+            self.row('real-review', 'submitted', 'course-a', 'C 语言',
+                     datetime(2026, 12, 12, tzinfo=timezone.utc)),
+            self.row('real-approved', 'minister_approved', 'course-b', '数字电路',
+                     datetime(2026, 12, 11, tzinfo=timezone.utc), review='通过'),
+            self.row('real-processing', 'processing', 'course-b', '数字电路',
+                     datetime(2026, 12, 13, tzinfo=timezone.utc), review='通过',
+                     published=True, report_date=date(2026, 12, 20)),
+            self.row('real-passed', 'passed', 'course-a', 'C 语言',
+                     datetime(2026, 12, 14, tzinfo=timezone.utc), review='通过',
+                     result='通过', published=True, report_date=date(2026, 12, 15)),
+        ]
+
+        result = read_management_homework_status(self.request, user=self.user)
+
+        self.assertEqual({item.submissionId: (item.status, item.currentStep) for item in result.items}, {
+            'real-review': ('pendingInspection', 2),
+            'real-approved': ('pendingSchedule', 3),
+            'real-processing': ('pendingPresentation', 4),
+            'real-passed': ('passed', 4),
+        })
+        self.assertTrue(all(item.prerequisites.materialReviewPassed
+                            for item in result.items if item.submissionId != 'real-review'))
+
     def test_requires_department_head_before_reading(self):
         self.user.menu_scopes = ['ta']
 

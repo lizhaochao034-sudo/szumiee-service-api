@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from app.api.auth import AuthRoute, Identity, check_origin, me
+from app.api.homework_status import homework_result, homework_transition, normalize_homework_status
 from app.api.learning import SCHEMA, _lock_progress
 from app.core.roles import role_match_sql
 from app.api.learning_models import ProgressError
@@ -100,7 +101,7 @@ def _lock_target(connection, reviewer: str, submission: str):
         raise HTTPException(403, '不在你的当场评审范围')
     if row['batch_id'] != target['batch_id'] or row['student'] != target['student']:
         raise HTTPException(409, '当场安排已变化，请刷新队列')
-    if row['scored'] or row['status'] != 'scheduled':
+    if row['scored'] or normalize_homework_status(row['status']) != 'scheduled':
         raise HTTPException(409, '该申请已办理或不在待评分状态')
     connection.execute(sa.text(f"""
         select criterion_id from {SCHEMA}.grading_criterion where assignment_id = :assignment
@@ -158,7 +159,8 @@ def confirm_score(connection, reviewer: str, submission: str, body: ScoreConfirm
             raise HTTPException(503, '评分步长尚未核实，评分未保存')
         dimensions = [DimensionScore(key=row.key, score=Decimal(row.score)) for row in body.dimensions]
         total, maximum = score_totals(criteria, dimensions)
-        params = dict(submission=submission, reviewer=reviewer, result=body.result, comment=body.comment)
+        params = dict(submission=submission, reviewer=reviewer,
+                      result=homework_result(target['status'], body.result == 'pass'), comment=body.comment)
         completed = connection.scalar(sa.text(f"""
             insert into {SCHEMA}.presentation_result (submission_id, reviewer_account_id, result, comment, completed_at)
             values (:submission, :reviewer, :result, :comment, clock_timestamp())
@@ -171,8 +173,10 @@ def confirm_score(connection, reviewer: str, submission: str, body: ScoreConfirm
         status = 'passed' if passed else 'rejected'
         changed = connection.execute(sa.text(f"""
             update {SCHEMA}.submission set status = :status, passed_at = :passed_at
-            where submission_id = :submission and status = 'scheduled'
-        """), dict(submission=submission, status=status, passed_at=completed if passed else None))
+            where submission_id = :submission and status = :current_status
+        """), dict(submission=submission,
+                   status=homework_transition(target['status'], status), passed_at=completed if passed else None,
+                   current_status=target['status']))
         if changed.rowcount != 1:
             raise HTTPException(409, '申请已变化，请刷新队列')
         title = '现场汇报已通过' if passed else '现场汇报未通过'
