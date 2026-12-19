@@ -64,8 +64,9 @@ GRANT SELECT, INSERT, UPDATE ON zg.task_progress, zg.chapter_revision TO service
 | `0004_personal_plans` | 本人规划及请求键 | 新建应用表，不读取或搬迁 `zg.plan` |
 | `0005_personal_todos` | 本人待办、请求键及最近删除回执 | 新建应用表，不读取或搬迁 `zg.todo` |
 | `0006_reminder_deliveries` | TA-04 发送者职责、请求键、站内消息回执及上海自然日额度 | 新建 `service_storage` 表；按 `SERVICE_STORAGE_ROLE` 授予回执表读写，并为既有 `zg.message` 授予 `SELECT/INSERT`、为 `zg.received_message` 授予 `SELECT/INSERT/UPDATE`；不新增或修改共享业务表列 |
+| `0007_report_batch_receipts` | 部长发布汇报批次的请求内容与首次成功回执 | 新建 `service_storage.report_batch_receipt`，按 `SERVICE_STORAGE_ROLE` 只授予 `SELECT/INSERT`；不修改共享业务表 |
 
-上述迁移尚未获批或在共享库执行。共享环境运行迁移前，数据库负责人须核对 `zg.account.account_id` 与 `zg.message.id` 外键、目标数据库和 schema、运行角色最小权限及新增表内容，并明确批准；没有批准不得执行下方命令。可在明确的一次性隔离数据库中验证迁移。迁移参数 `SERVICE_STORAGE_ROLE` 可指定获准的运行角色，由迁移授予应用表及 TA-04 所需的既有消息表权限。MG-05 正式发送仍未开放。
+上述迁移尚未获批或在共享库执行。共享环境运行迁移前，数据库负责人须核对 `zg.account.account_id` 与 `zg.message.id` 外键、目标数据库和 schema、运行角色最小权限及新增表内容，并明确批准；没有批准不得执行下方命令。可在明确的一次性隔离数据库中验证迁移。迁移参数 `SERVICE_STORAGE_ROLE` 可指定获准的运行角色，由迁移授予应用表、发布回执表及 TA-04 所需的既有消息表权限。MG-05 正式发送仍未开放。
 
 结构变更命令（仅限已获批的目标数据库）：
 

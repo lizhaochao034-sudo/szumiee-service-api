@@ -12,7 +12,7 @@ FastAPI + SQLAlchemy + PostgreSQL。实现登录、学习进度、本人作业�
 | 账号来源 | 业务表 `zg.account`（`AUTH_MODE=account`） |
 | 已实现 | 登录、当前用户、登出；学习进度读取与勾选；部长学生概览、课程矩阵、当前汇报申请与学员只读学习树 |
 | 本机隔离验证 | PostgreSQL 材料存储、上传与下载、草稿重开、首次提交、助教队列与经办、站内提醒、工作台统计与待办、本人待办读写 |
-| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、评分步长、发布回执等剩余装配；业务站内通知写入器已挂到审核、评分、汇报通知回调，仍需各自业务前置适配齐备；TA-04 正式提醒待 `0006` 获批部署；共享库尚未执行 `0003`～`0006` |
+| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、评分步长等剩余装配；业务站内通知写入器和发布回执存储已挂到账号模式，仍需各自业务前置适配与 `0007` 获批部署；TA-04 正式提醒待 `0006` 获批部署；共享库尚未执行 `0003`～`0007` |
 
 ## 本地复现
 
@@ -26,7 +26,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8002
 
 健康检查 `GET /health` 返回 `{"status":"ok"}`。
 
-数据库已有 `0002` 结构时可启动基础学习接口。`0003`～`0006` 是新增应用表迁移；共享数据库未部署，须经数据库负责人审查和授权后再执行 `upgrade head`。仅对获批的目标数据库执行：
+数据库已有 `0002` 结构时可启动基础学习接口。`0003`～`0007` 是新增应用表迁移；共享数据库未部署，须经数据库负责人审查和授权后再执行 `upgrade head`。仅对获批的目标数据库执行：
 
 ```bash
 export MIGRATION_DATABASE_URL=$DATABASE_URL ALEMBIC_VERSION_SCHEMA=zg
@@ -63,7 +63,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `ALEMBIC_VERSION_SCHEMA` | 迁移时 | `service_auth` | 业务库填 `zg` |
 | `SERVICE_STORAGE_ROLE` | 迁移时 | 无 | 可选；由授权迁移者授予应用存储表的最小运行权限 |
 
-`0004_personal_plans`、`0005_personal_todos`、`0006_reminder_deliveries` 未部署时，对应本人规划、待办和 TA-04 正式提醒接口保持不可用；不回退到旧表或演示数据。`0006` 另需由迁移授权应用角色对既有 `zg.message`、`zg.received_message` 获得最小读写权限。当前共享数据库尚未执行 `0003`～`0006`，未部署 `0003` 前不要启用材料存储。MG-05 正式提醒未装配，待风险状态来源明确。
+`0004_personal_plans`、`0005_personal_todos`、`0006_reminder_deliveries`、`0007_report_batch_receipts` 未部署时，对应本人规划、待办、TA-04 正式提醒和部长发布首次回执保持不可用；不回退到旧表或演示数据。`0006` 另需由迁移授权应用角色对既有 `zg.message`、`zg.received_message` 获得最小读写权限。`0007` 只新建回执表，应用角色需要 `SELECT/INSERT`。当前共享数据库尚未执行 `0003`～`0007`，未部署 `0003` 前不要启用材料存储。MG-05 正式提醒未装配，待风险状态来源明确。
 
 ## 接口
 
@@ -137,6 +137,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `app/api/messages.py` | 按 `zg.received_message` 读取本人收件；已读和移除只更新本人的收件副本 |
 | `app/api/account_reminder_store.py` | TA-04 业务账号提醒范围、回执幂等、同日去重及正式消息写入 |
 | `app/api/account_notice.py` | 调用方事务内的站内业务通知写入器；`app.main` 把它装配为审核、评分、汇报三个通知回调 |
+| `app/api/account_report_receipts.py` | 部长发布汇报批次的请求内容与首次成功回执；依赖待审批的 `0007_report_batch_receipts` |
 | `app/api/profile.py` | 本人九项只读档案接入 `zg.account`；认定等级复用只读认定适配，来源异常返回 503 |
 | `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
 | `app/api/chat_history.py` | 本人会话标题搜索与只读详情；仅隔离适配提供截止时刻，超期不读正文，未接入返回 503 |
@@ -159,7 +160,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `tests/test_onsite.py` | 当场确认请求字段、十进制文本、未通过必填原因及回执精度 |
 | `app/core/accounts.py` | 账号表适配（业务表 / 独立表） |
 | `app/core/security.py` | Argon2 校验、JWT 签发与验证 |
-| `migrations/` | Alembic 迁移（`0002` 为学习进度，`0003` 为永久附件结构，`0004` 为本人规划，`0005` 为本人待办，`0006` 为站内提醒回执；永久用户数据迁移不允许自动降级删除） |
+| `migrations/` | Alembic 迁移（`0002` 学习进度，`0003` 永久附件结构，`0004` 本人规划，`0005` 本人待办，`0006` 站内提醒回执，`0007` 部长发布首次回执；永久用户数据迁移不允许自动降级删除） |
 | `scripts/` | 建联调账号、补表结构 |
 
 ## Python 注释约定

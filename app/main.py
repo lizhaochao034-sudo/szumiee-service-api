@@ -9,6 +9,7 @@ from app.api.auth import router as auth_router
 from app.api.account_notice import AccountNoticeWriter
 from app.api.account_reminder_store import AccountReminderStore
 from app.api.account_plan_store import AccountPlanStore
+from app.api.account_report_receipts import AccountReportReceiptStore
 from app.api.account_todo_store import AccountTodoStore
 from app.api.account_student_stores import AccountManagementStudentStore, AccountStudentStore
 from app.api.certification import AccountApplicationReader, router as certification_router
@@ -57,6 +58,7 @@ if AUTH_MODE == 'account':
     app.state.review_notice = notice_writer
     app.state.score_notice = notice_writer
     app.state.report_notice = notice_writer
+    app.state.report_receipts = AccountReportReceiptStore()
     app.state.reminder_store = AccountReminderStore()
     if settings.material_storage_enabled:
         app.state.material_store = DatabaseMaterialStore(lambda: engine_for(settings))
