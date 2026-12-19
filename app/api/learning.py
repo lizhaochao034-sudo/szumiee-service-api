@@ -17,6 +17,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.api import account_homework_drafts as service_drafts
 from app.api.homework_status import display_homework_status, normalize_homework_status
 from app.api.learning_models import InvalidProgress, Progress, ProgressError, UpdatedProgress
 from app.core import accounts
@@ -193,6 +194,18 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
             limit 1
         """), {"aid": account_id, "cid": course["course_id"],
                 "sid": course["submission_id"]}).mappings().first()
+        if homework is None and service_drafts.uses_service_drafts(connection):
+            # 课程已配置大作业但尚未发布、也还没有本人提交时，学习页仍按原型展示未提交摘要。
+            draft = connection.execute(sa.text(f"""
+                select assignment_id, name, status as publication
+                from {SCHEMA}.assignment
+                where course_id = :cid and status in ('draft', '草稿')
+                order by created_at desc, assignment_id
+                limit 1
+            """), {"cid": course["course_id"]}).mappings().first()
+            if draft is not None:
+                homework = {**draft, 'submission_id': None, 'is_current': False,
+                            'status': '未提交', 'passed': False, 'rejected': False, 'reason': None}
 
         stage = normalize_homework_status(homework['status']) if homework else None
         report_rejection = None
@@ -290,7 +303,8 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
                  "name": homework["name"],
                  "reportPassed": homework['passed'], "reportRejection": report_rejection,
                   "resubmitFrom": (homework['submission_id'] if allow_resubmit and stage == 'rejected'
-                                   and homework['publication'] in ('published', '已发布') and not homework['passed']
+                                   and homework['publication'] in ('published', '已发布', 'draft', '草稿')
+                                   and not homework['passed']
                                    else None),
                   "status": display_homework_status(homework["status"]) or "", "url": "", "reviewComment": review_comment,
                   "schedule": schedule}

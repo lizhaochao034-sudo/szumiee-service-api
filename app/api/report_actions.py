@@ -190,7 +190,8 @@ def _candidates(connection, body):
           and item.status = any(:approved_statuses) and decision.result = any(:passed_results)
           and exists (select 1 from {SCHEMA}.member_homework member where member.account_id = item.student_account_id
                       and member.course_id = item.course_id and member.assignment_id = item.assignment_id
-                      and member.submission_id = item.submission_id and member.publication = 'published')
+                      and member.submission_id = item.submission_id
+                      and member.publication in ('published', '已发布', 'draft', '草稿'))
           and not exists (select 1 from {SCHEMA}.presentation_schedule plan where plan.submission_id = item.submission_id)
         order by item.submission_id for update of item for share of enrollment, decision, work
     """), {**params, 'approved_statuses': list(homework_status_values('approved')),

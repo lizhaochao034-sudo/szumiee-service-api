@@ -1,4 +1,4 @@
-"""为本人已发布作业申请直传、维护草稿并按已保存版本发起首次审核。"""
+"""为本人课程已配置的作业申请直传、维护草稿并按已保存版本发起首次审核。"""
 
 from datetime import datetime
 import tempfile
@@ -111,17 +111,30 @@ def _attachment(store: MaterialStore | None, owner: Assignment, kind: FileType, 
 def _current(connection, params: dict, lock: bool):
     """按选课串行处理同课写入；历史轮次未对齐时不猜测哪一条是本人草稿。"""
     clause = 'for update of enrollment' if lock else ''
-    enrollment = connection.execute(sa.text(f"""
-        select enrollment.submission_id from {SCHEMA}.enrollment enrollment
-        where enrollment.account_id = :account and enrollment.course_id = :course
+    if service_drafts.uses_service_drafts(connection):
+        # 真实库按课程配置读取大作业；草稿作业在尚未发布时也要能打开本人的材料草稿。
+        assignment_gate = f"""
+          and exists (
+              select 1 from {SCHEMA}.assignment work
+              where work.assignment_id = :assignment and work.course_id = :course
+                and work.status in ('published', '已发布', 'draft', '草稿')
+          )
+        """
+    else:
+        assignment_gate = f"""
           and exists (
               select 1 from {SCHEMA}.member_homework
               where account_id = :account and course_id = :course and assignment_id = :assignment
                 and publication in ('published', '已发布')
-          ) {clause}
+          )
+        """
+    enrollment = connection.execute(sa.text(f"""
+        select enrollment.submission_id from {SCHEMA}.enrollment enrollment
+        where enrollment.account_id = :account and enrollment.course_id = :course
+          {assignment_gate} {clause}
     """), params).first()
     if enrollment is None:
-        raise HTTPException(404, '未找到该课程的已发布作业')
+        raise HTTPException(404, '未找到该课程可办理的大作业')
     row_lock = 'for update' if lock else ''
     rows = connection.execute(sa.text(f"""
         select submission_id, assignment_id, status, submitted_at, repository_url, saved_at,
@@ -151,7 +164,8 @@ def rejected_submission(connection, owner: Assignment, previous: str):
           and item.passed_at is null
           and exists (select 1 from {SCHEMA}.member_homework work where work.account_id = :account
                       and work.course_id = :course and work.assignment_id = :assignment
-                      and work.submission_id = :previous and work.publication in ('published', '已发布'))
+                      and work.submission_id = :previous
+                      and work.publication in ('published', '已发布', 'draft', '草稿'))
           and not exists (select 1 from {SCHEMA}.submission other where other.student_account_id = :account
                           and other.course_id = :course and other.submission_id <> :previous
                           and other.status <> 'rejected')

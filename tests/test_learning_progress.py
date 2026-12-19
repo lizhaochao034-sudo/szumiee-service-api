@@ -28,6 +28,9 @@ class Rows:
     def first(self):
         return self.rows[0] if self.rows else None
 
+    def scalar(self):
+        return self.rows[0]['exists'] if self.rows else None
+
 
 class ReadConnection:
     """提供一门课程、一章和不同类别任务的查询结果。"""
@@ -40,6 +43,8 @@ class ReadConnection:
                               account_completed=False, account_finished_at=None)])
         if "from zg.chapter" in query:
             return Rows([dict(chapter_id="chapter", name="章节")])
+        if "from pg_constraint" in query:
+            return Rows([{'exists': False}])
         if "from zg.course_material" in query or "from zg.assignment" in query or "from zg.member_homework" in query:
             return Rows([])
         if "from zg.task" in query and "from zg.task_progress" not in query:
@@ -53,6 +58,20 @@ class ReadConnection:
 
     def scalar(self, statement, params):
         return 2
+
+
+class DraftHomeworkConnection(ReadConnection):
+    """真实 schema 下没有已发布候选时，读取课程配置的草稿大作业摘要。"""
+
+    def execute(self, statement, params):
+        query = str(statement)
+        if "from pg_constraint" in query:
+            return Rows([{'exists': True}])
+        if "status as publication" in query:
+            return Rows([dict(assignment_id='work-draft', name='C 语言综合大作业', publication='draft')])
+        if "from zg.member_homework work" in query:
+            return Rows([])
+        return super().execute(statement, params)
 
 
 class LearningProgressTests(unittest.TestCase):
@@ -81,6 +100,21 @@ class LearningProgressTests(unittest.TestCase):
         """路由或响应模型变更后必须重新导出。"""
         snapshot = Path(__file__).resolve().parents[1] / 'docs' / 'learning.openapi.json'
         self.assertEqual(snapshot.read_text(encoding='utf-8'), export_schema())
+
+    def test_draft_assignment_is_visible_as_unsubmitted_homework(self):
+        """大作业已配置但尚未发布、本人未提交时，学习页仍返回未提交摘要。"""
+        courses = learning._catalogue(DraftHomeworkConnection(), 'student')
+
+        homework = courses[0]['homework']
+        self.assertEqual((homework['assignmentId'], homework['name']), ('work-draft', 'C 语言综合大作业'))
+        self.assertEqual(homework['status'], '未提交')
+        self.assertEqual((homework['reportPassed'], homework['reportRejection']), (False, None))
+        self.assertIsNone(homework['submissionId'])
+        self.assertIsNone(homework['resubmitFrom'])
+
+    def test_legacy_schema_requires_published_homework(self):
+        """旧合成库没有真实五态约束，不能把未发布配置当作本人作业展示。"""
+        self.assertIsNone(learning._catalogue(ReadConnection(), 'student')[0]['homework'])
 
     def test_report_rejection_is_not_the_material_review(self):
         """区分未发生现场退回、历史原因缺失和已有现场原因，保留材料意见。"""

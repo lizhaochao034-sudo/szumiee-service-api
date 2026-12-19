@@ -195,7 +195,7 @@ ONSITE_SCOPE = COMMON_SCOPE + f"""
     and exists (select 1 from {SCHEMA}.member_homework work
                 where work.account_id = item.student_account_id and work.course_id = item.course_id
                   and work.assignment_id = item.assignment_id and work.submission_id = item.submission_id
-                  and work.publication in ('published', '已发布'))
+                  and work.publication in ('published', '已发布', 'draft', '草稿'))
     and not exists (select 1 from {SCHEMA}.presentation_result result where result.submission_id = item.submission_id)
 """
 

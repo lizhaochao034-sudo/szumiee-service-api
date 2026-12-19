@@ -1,9 +1,49 @@
 """验证首次草稿仅写应用表、首次提交关联真实记录且重试不新增提交。"""
 
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock
 
 from app.api import account_homework_drafts as drafts
+from app.api import homework
+
+
+class Rows:
+    """提供作业入口查询所需的最小映射和标量读取接口。"""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self.rows[0] if self.rows else None
+
+    def all(self):
+        return self.rows
+
+    def scalar(self):
+        return self.rows[0]['exists'] if self.rows else None
+
+
+class GateConnection:
+    """记录入口查询，分别模拟真实五态约束和旧合成库。"""
+
+    def __init__(self, real):
+        self.real = real
+        self.enrollment = ''
+
+    def execute(self, statement, params):
+        query = str(statement)
+        if 'from pg_constraint' in query:
+            return Rows([{'exists': self.real}])
+        if 'select enrollment.submission_id' in query:
+            self.enrollment = query
+            return Rows([SimpleNamespace(submission_id=None)])
+        if 'from zg.submission' in query:
+            return Rows([])
+        raise AssertionError(query)
 
 
 class AccountHomeworkDraftsTests(TestCase):
@@ -66,6 +106,22 @@ class AccountHomeworkDraftsTests(TestCase):
         self.assertEqual(params, {'draft': 'draft-id', 'submission': 'submission-id'})
         self.connection.execute.return_value.rowcount = 0
         self.assertFalse(drafts.mark_submitted(self.connection, 'draft-id', 'submission-id'))
+
+    def test_real_schema_allows_service_draft_for_unpublished_assignment(self):
+        """真实库已给本人课程配置草稿作业时，首次保存不依赖发布后的成员视图。"""
+        connection = GateConnection(real=True)
+        params = {'account': 'student', 'course': 'course', 'assignment': 'work'}
+        self.assertEqual(homework._current(connection, params, False), (None, None))
+        self.assertNotIn('member_homework', connection.enrollment)
+        self.assertIn("work.status in ('published', '已发布', 'draft', '草稿')", connection.enrollment)
+
+    def test_legacy_schema_still_requires_published_membership(self):
+        """旧合成库沿用成员视图的已发布门槛，不扩大到草稿配置。"""
+        connection = GateConnection(real=False)
+        params = {'account': 'student', 'course': 'course', 'assignment': 'work'}
+        self.assertEqual(homework._current(connection, params, False), (None, None))
+        self.assertIn("publication in ('published', '已发布')", connection.enrollment)
+        self.assertNotIn('draft', connection.enrollment)
 
 
 if __name__ == '__main__':

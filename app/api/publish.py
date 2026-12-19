@@ -97,7 +97,7 @@ def assignments(request: Request, user: Identity = Depends(me)) -> AssignmentOpt
             from {SCHEMA}.assignment work join {SCHEMA}.course course using (course_id)
             where exists (select 1 from {SCHEMA}.member_homework member
                           where member.course_id = work.course_id and member.assignment_id = work.assignment_id
-                            and member.publication = 'published')
+                            and member.publication in ('published', '已发布', 'draft', '草稿'))
         ) options
     """)
     return AssignmentOptions(managerId=user.id, items=result['items'] or [])
@@ -123,7 +123,8 @@ def candidates(request: Request, assignmentId: str = Query(min_length=1), user: 
                             and enrollment.submission_id = item.submission_id)
               and exists (select 1 from {SCHEMA}.member_homework member
                           where member.account_id = item.student_account_id and member.course_id = item.course_id
-                            and member.assignment_id = item.assignment_id and member.publication = 'published'
+                            and member.assignment_id = item.assignment_id
+                            and member.publication in ('published', '已发布', 'draft', '草稿')
                             and member.submission_id = item.submission_id)
               and not exists (select 1 from {SCHEMA}.presentation_schedule schedule
                               where schedule.submission_id = item.submission_id and schedule.published is true)

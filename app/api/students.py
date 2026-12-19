@@ -282,7 +282,7 @@ def _average_course_progress(connection, course_id: str, student_ids: list[str])
 
 def _published_assignment_counts(connection, course_id: str,
                                  student_ids: list[str]) -> list[PublishedAssignmentCount]:
-    """读取课程当前发布作业，并按负责学员去重统计有效当期申请。"""
+    """读取课程当前可办理作业，并按负责学员去重统计有效当期申请。"""
     values, params = _student_values(student_ids)
     if not params:
         return []
@@ -294,14 +294,14 @@ def _published_assignment_counts(connection, course_id: str,
             where work.course_id = :course_id and exists (
                 select 1 from {SCHEMA}.member_homework member
                 where member.course_id = work.course_id and member.assignment_id = work.assignment_id
-                  and member.publication in ('published', '已发布')
+                  and member.publication in ('published', '已发布', 'draft', '草稿')
             )
         ), submitted as (
             select work.assignment_id, count(distinct roster.student_id) as submitted_count
             from roster
             join {SCHEMA}.member_homework work
               on cast(work.account_id as text) = roster.student_id and work.course_id = :course_id
-             and work.publication in ('published', '已发布')
+             and work.publication in ('published', '已发布', 'draft', '草稿')
             join {SCHEMA}.submission item
               on item.submission_id = work.submission_id
              and item.student_account_id = work.account_id and item.course_id = work.course_id
