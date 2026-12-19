@@ -1,4 +1,4 @@
-"""复核本人被退回的申请，按同一次操作的材料选择创建待审新轮次。"""
+"""复核本人被退回的申请，在同一条提交记录上更新材料并恢复待审。"""
 
 from contextlib import contextmanager
 from typing import Literal, Protocol
@@ -46,7 +46,7 @@ class RoundDraft(SaveDraft):
 
 
 class RoundReceipt(BaseModel):
-    """新轮次送审时的原始回执，当前状态须由学习进度回读。"""
+    """同记录重新送审的原始回执，编号与原申请相同，当前状态另行回读。"""
 
     id: str = Field(pattern=r'\S')
     previousId: str = Field(pattern=r'\S')
@@ -55,7 +55,7 @@ class RoundReceipt(BaseModel):
 
 
 class RoundStore(Protocol):
-    """同一事务连接上的轮次存储，真实模型待 N34 核对。"""
+    """同一事务连接上的重提存储；真实账号库原地更新原提交记录。"""
 
     def draft(self, connection, owner: Assignment, previous: str):
         """读取独立草稿，未保存时由调用方回退到原申请。"""
@@ -75,7 +75,7 @@ class RoundStore(Protocol):
 
     def create(self, connection, owner: Assignment, previous: str, body: Resubmission,
                materials: dict) -> RoundReceipt:
-        """保留历史、写待审新轮次、按旧引用切换当前申请并记录首次回执。"""
+        """更新原申请为待审并记录首次回执，不得新建提交编号或版本历史。"""
         ...
 
 
@@ -114,7 +114,7 @@ def _draft(connection, owner: Assignment, previous: str, rounds: RoundStore,
 
 def resubmit(connection, account: str, previous: str, body: Resubmission,
              store: MaterialStore | None, rounds: RoundStore | None) -> RoundReceipt:
-    """按本人当前退回申请发起新一轮，同键同内容只回读首次办理结果。
+    """在本人当前退回的原申请上重新送审，同键同内容只回读首次办理结果。
 
     Args:
         connection: 外层已开启事务的连接，调用方负责提交或回滚。
@@ -122,13 +122,13 @@ def resubmit(connection, account: str, previous: str, body: Resubmission,
         previous: 打开表单时的原申请编号。
         body: 本次操作标识、作业分区和全部材料选择。
         store: 确认原件已完整上传、归属正确的存储服务。
-        rounds: 在同一事务中保留历史和回执的轮次存储适配。
+        rounds: 在同一事务中原地更新原申请并保存首次回执的重提存储。
 
     Returns:
         首次送审回执，不随此后的审核和排期变化。
 
     Raises:
-        HTTPException: 换号、旧轮次失效、材料或必做不符、操作键冲突或适配未就绪。
+        HTTPException: 换号、原申请失效、材料或必做不符、操作键冲突或适配未就绪。
     """
     if body.draftScope != account:
         raise HTTPException(409, '登录账号已变化，请刷新学习进度')
@@ -179,7 +179,7 @@ def read_resubmission(request: Request, id: str, courseId: str, assignmentId: st
 
 @router.put('/{id}/resubmit', operation_id='saveResubmission')
 def save_resubmission(request: Request, id: str, courseId: str, body: RoundDraft) -> DraftResult:
-    """保存新一轮材料，不改变当前申请和原轮材料。"""
+    """将材料保存到本人当前退回的同一条申请，不新增提交记录。"""
     check_origin(request)
     with _transaction(request, body.draftScope) as (connection, account, rounds, store):
         return _draft(connection, Assignment(account, courseId, body.assignmentId), id, rounds, store, body)

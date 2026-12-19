@@ -4669,7 +4669,7 @@
         "type": "object"
       },
       "RoundReceipt": {
-        "description": "新轮次送审时的原始回执，当前状态须由学习进度回读。",
+        "description": "同记录重新送审的原始回执，编号与原申请相同，当前状态另行回读。",
         "properties": {
           "id": {
             "pattern": "\\S",
@@ -6893,7 +6893,7 @@
         ]
       },
       "put": {
-        "description": "保存新一轮材料，不改变当前申请和原轮材料。",
+        "description": "将材料保存到本人当前退回的同一条申请，不新增提交记录。",
         "operationId": "saveResubmission",
         "parameters": [
           {

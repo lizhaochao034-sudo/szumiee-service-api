@@ -121,7 +121,7 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
     Args:
         connection: 查询目录和学员进度的数据库连接。
         account_id: 用于限定选课范围和进度归属的学员账号 ID。
-        allow_resubmit: 轮次和文件存储均可用时允许返回退回申请的入口。
+        allow_resubmit: 重提存储和文件存储均可用时允许返回退回申请的入口。
 
     Returns:
         按课程名称排序的记录列表，包含课程资料、大作业和带版本号的章节进度。
