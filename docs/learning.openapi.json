@@ -1115,11 +1115,24 @@
             ],
             "title": "Level"
           },
+          "rejectionReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "真实驳回原因，未驳回或来源未提供时为空",
+            "title": "Rejectionreason"
+          },
           "status": {
             "enum": [
               "pendingMinister",
               "pendingAdmin",
               "granted",
+              "rejected",
               "unknown"
             ],
             "title": "Status",

@@ -113,18 +113,25 @@ class AccountApplicationStore(AccountApplicationReader):
         return LevelReceipt(id=str(row['certification_id']), level=row['level'], submittedAt=submitted)
 
     def has_record(self, connection, account_id: str, level: LevelKey) -> bool:
-        """真实等级原文决定是否已有同等级申请记录。"""
+        """仅在已有未驳回的同等级记录时禁止再次初次申请。"""
         level_name = dict(LEVELS)[level]
         return bool(connection.execute(sa.text(f"""
             select exists (
                 select 1 from {SCHEMA}.certification
-                where student_id = :aid and level = :level
+                where student_id = :aid and level = :level and status <> 'rejected'
             )
         """), {'aid': account_id, 'level': level_name}).scalar())
 
     def current(self, connection, account_id: str) -> list[CurrentApplication]:
-        """用既有真实状态映射返回本人申请列表。"""
-        return super().current(connection, account_id)
+        """按等级只返回最新一次申请，驳回后的新申请不把旧记录拼进当前状态。"""
+        latest: dict[str, CurrentApplication] = {}
+        other: dict[str, CurrentApplication] = {}
+        for item in super().current(connection, account_id):
+            key = item.level or f'__unknown__:{item.id}'
+            target = latest if item.level is not None else other
+            target.pop(key, None)
+            target[key] = item
+        return list(latest.values()) + list(other.values())
 
     def lock_snapshot(self, connection, account_id: str) -> RouteSnapshot:
         """锁定账号后读取路线发布快照，保持提交依据与账号一致。"""
@@ -210,6 +217,12 @@ class AccountApplicationStore(AccountApplicationReader):
         by_course = {row['course_id']: row['submission_id'] for row in submissions}
         if any(not by_course.get(course_id) for course_id in course_ids):
             raise HTTPException(409, '申请材料依据不完整，请联系工作人员核对')
+        previous = connection.execute(sa.text(f"""
+            select certification_id from {SCHEMA}.certification
+            where student_id = :aid and level = :level and status = 'rejected'
+            order by rejected_at desc nulls last, submitted_at desc, certification_id desc
+            limit 1 for update
+        """), {'aid': body.accountId, 'level': level_name}).scalar_one_or_none()
         identifier = str(uuid4())
         submitted_ms = connection.execute(sa.text("""
             select (extract(epoch from clock_timestamp()) * 1000)::bigint
@@ -225,6 +238,12 @@ class AccountApplicationStore(AccountApplicationReader):
             values (:id, :aid, :course, :submission)
         """), [{'id': identifier, 'aid': body.accountId, 'course': course,
                 'submission': by_course[course]} for course in course_ids])
+        if previous is not None:
+            connection.execute(sa.text(f"""
+                insert into {SCHEMA}.certification_resubmission
+                    (certification_id, previous_certification_id, student_id, level)
+                values (:id, :previous, :aid, :level)
+            """), {'id': identifier, 'previous': previous, 'aid': body.accountId, 'level': level_name})
         connection.execute(sa.text("""
             insert into service_storage.certification_application_receipt
                 (account_id, request_key, certification_id, level, route_id, release, evidence)

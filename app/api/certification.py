@@ -281,7 +281,8 @@ class CurrentApplication(BaseModel):
     id: str
     level: LevelKey | None
     submittedAt: AwareDatetime | None
-    status: Literal['pendingMinister', 'pendingAdmin', 'granted', 'unknown']
+    status: Literal['pendingMinister', 'pendingAdmin', 'granted', 'rejected', 'unknown']
+    rejectionReason: str | None = Field(default=None, description='真实驳回原因，未驳回或来源未提供时为空')
 
 
 class MyApplications(BaseModel):
@@ -340,8 +341,8 @@ class AccountApplicationReader:
     def current(self, connection, account_id: str) -> list[CurrentApplication]:
         """按会话账号读取认定记录，不以不认识的状态推导通过或未申请。"""
         rows = connection.execute(sa.text(f"""
-            select c.certification_id as id, c.level, c.submitted_at,
-                   c.status, c.minister_at, c.admin_at,
+            select c.certification_id as id, c.level, c.submitted_at, c.reject_reason,
+               c.status, c.minister_at, c.admin_at,
                    exists (
                        select 1 from {SCHEMA}.account_certifications granted
                        where granted.account_id = c.student_id
@@ -398,6 +399,8 @@ def _current_application(row: sa.RowMapping) -> CurrentApplication:
         result = "granted"
     elif status == "granted" and row["granted"] is True:
         result = "granted"
+    elif status == "rejected":
+        result = "rejected"
     elif status == "minister_approved" or status == "processing":
         result = "pendingAdmin"
     elif status == "submitted" and row["minister_at"] is None:
@@ -415,6 +418,8 @@ def _current_application(row: sa.RowMapping) -> CurrentApplication:
         submittedAt=(datetime.fromtimestamp(int(submitted_at) / 1000, tz=timezone.utc)
                      if submitted_at is not None else None),
         status=result,
+        rejectionReason=(str(row["reject_reason"]).strip() or None
+                         if result == "rejected" and row.get("reject_reason") is not None else None),
     )
 
 

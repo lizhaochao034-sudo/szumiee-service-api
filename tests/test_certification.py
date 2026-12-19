@@ -102,11 +102,11 @@ class ApplicationTests(TestCase):
             ({'id': 'real-processing', 'level': '初阶', 'submitted_at': submitted, 'status': 'processing',
               'minister_at': submitted, 'admin_at': None, 'granted': False}, 'basic', 'pendingAdmin'),
             ({'id': 'real-rejected', 'level': '初阶', 'submitted_at': submitted, 'status': 'rejected',
-              'minister_at': submitted, 'admin_at': None, 'granted': False}, 'basic', 'unknown'),
+              'minister_at': submitted, 'admin_at': None, 'granted': False}, 'basic', 'rejected'),
             ({'id': 'other-level-grant', 'level': 'basic', 'submitted_at': submitted, 'status': 'submitted',
               'minister_at': None, 'admin_at': None, 'granted': False}, 'basic', 'pendingMinister'),
             ({'id': 'returned', 'level': 'mystery', 'submitted_at': None, 'status': 'rejected',
-              'minister_at': None, 'admin_at': None, 'granted': False}, None, 'unknown'),
+              'minister_at': None, 'admin_at': None, 'granted': False}, None, 'rejected'),
         ]
         for row, level, status in cases:
             with self.subTest(id=row['id']):

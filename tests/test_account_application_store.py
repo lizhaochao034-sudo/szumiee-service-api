@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import json
 from unittest import TestCase
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from app.api.account_application_store import (
     AccountApplicationStore,
@@ -11,7 +11,7 @@ from app.api.account_application_store import (
     _from_epoch_ms,
     _stored_evidence,
 )
-from app.api.certification import ApplyLevel, CourseCondition, RouteAssignment
+from app.api.certification import ApplyLevel, CourseCondition, CurrentApplication, RouteAssignment
 from app.main import app
 
 
@@ -56,7 +56,18 @@ class AccountApplicationStoreTests(TestCase):
         self.assertTrue(self.store.has_record(self.connection, 'student', 'basic'))
         sql, params = self.connection.execute.call_args.args
         self.assertIn('from zg.certification', str(sql))
+        self.assertIn("status <> 'rejected'", str(sql))
         self.assertEqual(params, {'aid': 'student', 'level': '初阶'})
+
+    def test_current_returns_latest_application_per_level(self):
+        self.connection.execute.return_value.mappings.return_value.all.return_value = []
+        old = CurrentApplication(id='old', level='basic', submittedAt=self.when, status='rejected',
+                                 rejectionReason='材料待补充')
+        new = CurrentApplication(id='new', level='basic', submittedAt=self.when, status='pendingMinister')
+        mid = CurrentApplication(id='mid', level='mid', submittedAt=self.when, status='pendingAdmin')
+        with patch('app.api.certification.AccountApplicationReader.current', return_value=[old, new, mid]):
+            result = self.store.current(self.connection, 'student')
+        self.assertEqual(result, [new, mid])
 
     def test_locked_courses_requires_evidence_for_every_stored_application(self):
         self.connection.execute.return_value.mappings.return_value.all.return_value = []
@@ -75,9 +86,11 @@ class AccountApplicationStoreTests(TestCase):
     def test_create_writes_real_certification_materials_and_receipt(self):
         submissions = MagicMock()
         submissions.mappings.return_value.all.return_value = [{'course_id': 'course-a', 'submission_id': 'submission-a'}]
+        previous = MagicMock()
+        previous.scalar_one_or_none.return_value = None
         timestamp = MagicMock()
         timestamp.scalar_one.return_value = self.ms
-        self.connection.execute.side_effect = [submissions, timestamp, MagicMock(), MagicMock(), MagicMock()]
+        self.connection.execute.side_effect = [submissions, previous, timestamp, MagicMock(), MagicMock(), MagicMock()]
         body = ApplyLevel(accountId='student', level='basic', requestKey='key-1')
         assignment = RouteAssignment('student', 'route-1', '2026-12-01T00:00:00+00:00')
         receipt = self.store.create(
@@ -91,11 +104,34 @@ class AccountApplicationStoreTests(TestCase):
         self.assertTrue(any('insert into service_storage.certification_application_receipt' in sql for sql in sqls))
         sql, params = self.connection.execute.call_args_list[0].args
         self.assertEqual(params, {'aid': 'student', 'courses': ['course-a']})
-        sql, params = self.connection.execute.call_args_list[2].args
+        sql, params = self.connection.execute.call_args_list[3].args
         self.assertEqual(params['level'], '初阶')
         self.assertIn('insert into zg.certification', str(sql))
         self.assertEqual(params['aid'], 'student')
         self.connection.commit.assert_not_called()
+
+    def test_create_links_new_application_to_rejected_predecessor(self):
+        """真实触发器要求新提交关联被驳回的旧申请，不能用初次申请绕过再提交。"""
+        submissions = MagicMock()
+        submissions.mappings.return_value.all.return_value = [{'course_id': 'course-a', 'submission_id': 'submission-a'}]
+        previous = MagicMock()
+        previous.scalar_one_or_none.return_value = 'old-cert'
+        timestamp = MagicMock()
+        timestamp.scalar_one.return_value = self.ms
+        self.connection.execute.side_effect = [submissions, previous, timestamp, MagicMock(), MagicMock(), MagicMock(), MagicMock()]
+        body = ApplyLevel(accountId='student', level='basic', requestKey='key-2')
+        receipt = self.store.create(
+            self.connection, body, RouteAssignment('student', 'route-1', 'release'),
+            (CourseCondition('course-a', True, self.when),),
+        )
+        sqls = [(str(call.args[0]), call.args[1] if len(call.args) > 1 else {})
+                for call in self.connection.execute.call_args_list]
+        links = [(sql, params) for sql, params in sqls if 'insert into zg.certification_resubmission' in sql]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0][1]['previous'], 'old-cert')
+        self.assertEqual(links[0][1]['id'], receipt.id)
+        self.assertEqual(links[0][1]['level'], '初阶')
+        self.assertIn('status = \'rejected\'', sqls[1][0])
 
     def test_create_refuses_missing_submission_evidence_before_insert(self):
         self.connection.execute.return_value.mappings.return_value.all.return_value = []
