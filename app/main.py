@@ -6,6 +6,7 @@
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.account_plan_store import AccountPlanStore
 from app.api.account_student_stores import AccountManagementStudentStore, AccountStudentStore
 from app.api.certification import AccountApplicationReader, router as certification_router
 from app.api.health import router as health_router
@@ -42,6 +43,7 @@ app = FastAPI(title=settings.app_title, version="0.1.0")
 app.include_router(health_router)
 app.state.settings = settings
 if AUTH_MODE == 'account':
+    app.state.plan_store = AccountPlanStore()
     app.state.student_store = AccountStudentStore()
     app.state.management_student_store = AccountManagementStudentStore()
     app.state.profile_store = AccountProfileStore()
