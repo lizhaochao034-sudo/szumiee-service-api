@@ -12,7 +12,7 @@ FastAPI + SQLAlchemy + PostgreSQL。实现登录、学习进度、本人作业�
 | 账号来源 | 业务表 `zg.account`（`AUTH_MODE=account`） |
 | 已实现 | 登录、当前用户、登出；学习进度读取与勾选；部长学生概览、课程矩阵、当前汇报申请与学员只读学习树 |
 | 本机隔离验证 | PostgreSQL 材料存储、上传与下载、草稿重开、首次提交、助教队列与经办、站内提醒、工作台统计与待办、本人待办读写 |
-| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、改期、审核／排期等业务通知；TA-04 正式提醒已写适配但待 `0006` 获批部署；共享库尚未执行 `0003`～`0006` |
+| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、评分步长、发布回执等剩余装配；业务站内通知写入器已挂到审核、评分、汇报通知回调，仍需各自业务前置适配齐备；TA-04 正式提醒待 `0006` 获批部署；共享库尚未执行 `0003`～`0006` |
 
 ## 本地复现
 
@@ -136,6 +136,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `app/api/account_todo_store.py` | 业务账号模式下待办的 PostgreSQL 持久化及正式学习数据读取 |
 | `app/api/messages.py` | 按 `zg.received_message` 读取本人收件；已读和移除只更新本人的收件副本 |
 | `app/api/account_reminder_store.py` | TA-04 业务账号提醒范围、回执幂等、同日去重及正式消息写入 |
+| `app/api/account_notice.py` | 调用方事务内的站内业务通知写入器；`app.main` 把它装配为审核、评分、汇报三个通知回调 |
 | `app/api/profile.py` | 本人九项只读档案接入 `zg.account`；认定等级复用只读认定适配，来源异常返回 503 |
 | `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
 | `app/api/chat_history.py` | 本人会话标题搜索与只读详情；仅隔离适配提供截止时刻，超期不读正文，未接入返回 503 |
