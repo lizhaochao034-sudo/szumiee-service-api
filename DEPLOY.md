@@ -54,7 +54,19 @@ GRANT UPDATE (session_id) ON zg.account TO service_web;
 GRANT SELECT, INSERT, UPDATE ON zg.task_progress, zg.chapter_revision TO service_web;
 ```
 
-结构变更：
+迁移前置条件：
+
+`upgrade head` 会按顺序应用所有未部署迁移。当前待数据库负责人审查的版本如下：
+
+| 版本 | 内容 | 数据影响 |
+| --- | --- | --- |
+| `0003_homework_materials` | PostgreSQL 永久附件结构 | 新建应用存储表，不迁移旧附件 |
+| `0004_personal_plans` | 本人规划及请求键 | 新建应用表，不读取或搬迁 `zg.plan` |
+| `0005_personal_todos` | 本人待办、请求键及最近删除回执 | 新建应用表，不读取或搬迁 `zg.todo` |
+
+上述迁移尚未获批或在共享库执行。共享环境运行迁移前，数据库负责人须核对 `zg.account.account_id` 外键、目标数据库和 schema、运行角色最小权限及新增表内容，并明确批准；没有批准不得执行下方命令。可在明确的一次性隔离数据库中验证迁移。迁移参数 `SERVICE_STORAGE_ROLE` 可指定获准的运行角色，由迁移授予应用表权限。
+
+结构变更命令（仅限已获批的目标数据库）：
 
 ```bash
 MIGRATION_DATABASE_URL=<DATABASE_URL> ALEMBIC_VERSION_SCHEMA=zg \

@@ -26,7 +26,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8002
 
 健康检查 `GET /health` 返回 `{"status":"ok"}`。
 
-数据库已有 `0002` 结构时可直接启动；没有时先执行：
+数据库已有 `0002` 结构时可启动基础学习接口。`0003`～`0005` 是新增应用表迁移；共享数据库未部署，须经数据库负责人审查和授权后再执行 `upgrade head`。仅对获批的目标数据库执行：
 
 ```bash
 export MIGRATION_DATABASE_URL=$DATABASE_URL ALEMBIC_VERSION_SCHEMA=zg
@@ -61,8 +61,9 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `BUSINESS_SCHEMA` | 否 | `zg` | 业务 schema |
 | `MATERIAL_STORAGE_ENABLED` | 否 | `false` | 仅在 `0003_homework_materials` 已部署后启用 PostgreSQL 材料存储 |
 | `ALEMBIC_VERSION_SCHEMA` | 迁移时 | `service_auth` | 业务库填 `zg` |
+| `SERVICE_STORAGE_ROLE` | 迁移时 | 无 | 可选；由授权迁移者授予应用存储表的最小运行权限 |
 
-迁移时可选设置 `SERVICE_STORAGE_ROLE`，将新表权限授予指定的最小权限运行角色。当前项目尚未在共享数据库执行 `0003_homework_materials`；未部署迁移前不要启用材料存储。
+`0004_personal_plans`、`0005_personal_todos` 未部署时，对应本人规划和待办接口保持不可用；不回退到旧表或演示数据。当前共享数据库尚未执行 `0003`～`0005`，未部署 `0003` 前不要启用材料存储。
 
 ## 接口
 
