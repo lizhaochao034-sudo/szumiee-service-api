@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from fastapi import HTTPException, Response
 import sqlalchemy as sa
@@ -73,6 +73,8 @@ class ApplicationTests(TestCase):
 
     def setUp(self):
         self.connection = Mock()
+        self.connection.begin_nested.return_value = MagicMock()
+        self.connection.begin_nested.return_value.__enter__.return_value = self.connection
         self.store = Mock()
         self.body = certification.ApplyLevel(accountId='mine', level='mid', requestKey='first')
 
@@ -133,6 +135,30 @@ class ApplicationTests(TestCase):
 
         self.assertIsNone(AccountApplicationReader().locked_courses(self.connection, 'mine'))
 
+    def test_database_application_reader_keeps_scope_unknown_when_material_table_is_missing(self):
+        """逐课材料表缺失时保留学习读取，并将锁定范围标为未知。"""
+        missing_table = sa.exc.ProgrammingError('query', {}, Mock(sqlstate='42P01'))
+        self.connection.execute.side_effect = [
+            Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=['one'])))),
+            missing_table,
+        ]
+
+        result = AccountApplicationReader().locked_courses(self.connection, 'mine')
+
+        self.assertIsNone(result)
+        self.connection.begin_nested.assert_called_once()
+
+    def test_database_application_reader_does_not_mask_other_material_table_errors(self):
+        """权限或服务错误不能被误报为可读取的未知锁状态。"""
+        denied = sa.exc.ProgrammingError('query', {}, Mock(sqlstate='42501'))
+        self.connection.execute.side_effect = [
+            Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=['one'])))),
+            denied,
+        ]
+
+        with self.assertRaises(sa.exc.ProgrammingError):
+            AccountApplicationReader().locked_courses(self.connection, 'mine')
+
     def test_database_application_reader_locks_recorded_material_courses(self):
         """有完整逐课依据时只锁申请保存的课程，不看当前路线变化。"""
         self.connection.execute.side_effect = [
@@ -158,6 +184,17 @@ class ApplicationTests(TestCase):
             Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=['one', 'two'])))),
             Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[
                 {'certification_id': 'one', 'student_id': 'mine', 'course_id': 'course-a'},
+            ])))),
+        ]
+
+        self.assertIsNone(AccountApplicationReader().locked_courses(self.connection, 'mine'))
+
+    def test_database_application_reader_keeps_null_course_scope_unknown(self):
+        """逐课材料缺少课程编号时不能把空值转换成有效锁定编号。"""
+        self.connection.execute.side_effect = [
+            Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=['one'])))),
+            Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[
+                {'certification_id': 'one', 'student_id': 'mine', 'course_id': None},
             ])))),
         ]
 

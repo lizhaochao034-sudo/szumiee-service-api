@@ -29,6 +29,8 @@ def _qualified_schema(connection) -> str:
 class AccountStudentStore:
     """按助教当前同课程分配读取学员课程和必做章节统计。"""
 
+    attention_source = 'database'
+
     def assignments(self, connection, tutor: str, student: str | None) -> list[AssignmentRow]:
         """读取本人负责课程的学员；没有位置与风险来源时保留未知。"""
         schema = _qualified_schema(connection)

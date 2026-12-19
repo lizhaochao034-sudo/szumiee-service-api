@@ -20,6 +20,7 @@ class StudentTests(unittest.TestCase):
     def setUp(self):
         self.tutor = SimpleNamespace(id='tutor', menu_scopes=['ta', 'department_head'])
         self.store = MagicMock()
+        self.store.attention_source = 'virtual'
         self.state = SimpleNamespace(student_store=self.store)
         self.request = SimpleNamespace(app=SimpleNamespace(state=self.state), query_params=QueryParams())
         engine = MagicMock()
@@ -43,12 +44,28 @@ class StudentTests(unittest.TestCase):
             rows.append(self.first.model_copy(update={'student_id': status, 'status': status, 'updated_at': None}))
         group = read_attention(self.request, user=self.tutor)
         self.assertEqual((group.studentCount, group.unknownCount, group.total), (5, 1, 2))
+        self.assertEqual(group.source, 'virtual')
         self.assertEqual([item.status for item in group.items], ['偏慢', '停滞'])
         self.assertIsNone(group.items[1].updatedAt)
         self.assertEqual(set(group.items[0].model_dump()), {'id', 'name', 'status', 'updatedAt'})
         self.assertIsNone(group.averageProgressPercent)
         self.assertEqual(group.publishedAssignments, [])
         self.store.chapters.assert_not_called()
+
+    def test_attention_marks_database_source_without_inventing_unknown_states(self):
+        self.store.attention_source = 'database'
+        group = read_attention(self.request, user=self.tutor)
+
+        self.assertEqual(group.source, 'database')
+        self.assertEqual((group.studentCount, group.unknownCount, group.total), (2, 1, 1))
+
+    def test_attention_rejects_unmarked_data_source(self):
+        self.store.attention_source = None
+
+        with self.assertRaises(HTTPException) as error:
+            read_attention(self.request, user=self.tutor)
+
+        self.assertEqual(error.exception.status_code, 503)
 
     def test_attention_time_and_counts_follow_filtered_courses(self):
         self.store.assignments.return_value = [self.first, self.second.model_copy(update={'updated_at': None})]

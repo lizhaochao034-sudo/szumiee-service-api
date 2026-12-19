@@ -5352,6 +5352,14 @@
             "title": "Publishedassignments",
             "type": "array"
           },
+          "source": {
+            "enum": [
+              "database",
+              "virtual"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
           "studentCount": {
             "minimum": 0.0,
             "title": "Studentcount",
@@ -5376,6 +5384,7 @@
           "courseId",
           "courses",
           "total",
+          "source",
           "studentCount",
           "unknownCount",
           "items",
@@ -5648,7 +5657,7 @@
   },
   "info": {
     "title": "培养服务平台 · 学习进度、职责名单、大作业、部长学生情况、等级认定、规划、待办、消息、档案、成就与历史会话",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "openapi": "3.1.0",
   "paths": {

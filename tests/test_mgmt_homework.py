@@ -75,6 +75,9 @@ class ManagementHomeworkTests(unittest.TestCase):
         })
         self.assertEqual(result.items[2].reportDate, date(2026, 12, 20))
         self.assertEqual([course.id for course in result.courses], ['course-a', 'course-b'])
+        self.reader.assert_called_once_with(
+            self.engine.connect.return_value.__enter__.return_value, self.user.id,
+        )
         self.engine.connect.return_value.__enter__.return_value.exec_driver_sql.assert_called_once_with(
             'set transaction isolation level repeatable read, read only'
         )

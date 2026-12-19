@@ -112,6 +112,7 @@ class PublishedAssignmentCount(BaseModel):
 class TutorAttention(TutorScope):
     """返回关注名单及按课程筛选的助教工作台摘要。"""
 
+    source: Literal['database', 'virtual']
     studentCount: int = Field(ge=0)
     unknownCount: int = Field(ge=0)
     items: list[AttentionStudent]
@@ -147,6 +148,8 @@ class TutorStudent(BaseModel):
 
 class StudentStore(Protocol):
     """查询先按日常负责关系和选课约束，禁止使用单场评审范围。"""
+
+    attention_source: Literal['database', 'virtual']
 
     def assignments(self, connection, tutor: str, student: str | None) -> list[AssignmentRow]: ...
 
@@ -332,6 +335,9 @@ def _published_assignment_counts(connection, course_id: str,
 def read_attention(request: Request, courseId: CourseFilter = None, user: Identity = Depends(me)) -> TutorAttention:
     """读取当前负责范围的关注名单，并仅在选定课程时计算进度与报名摘要。"""
     with _snapshot(request, user) as (store, connection):
+        source = getattr(store, 'attention_source', None)
+        if source not in ('database', 'virtual'):
+            raise _unavailable()
         roster = _list(store.assignments(connection, user.id, None), user.id, courseId)
         average = None
         assignments = []
@@ -344,7 +350,7 @@ def read_attention(request: Request, courseId: CourseFilter = None, user: Identi
         for row in roster.items if row.status in ('停滞', '偏慢')
     ]
     return TutorAttention(
-        tutorId=user.id, courseId=courseId, courses=roster.courses, studentCount=roster.total,
+        tutorId=user.id, courseId=courseId, courses=roster.courses, source=source, studentCount=roster.total,
         unknownCount=sum(row.status is None for row in roster.items), total=len(items), items=items,
         averageProgressPercent=average, publishedAssignments=assignments,
     )

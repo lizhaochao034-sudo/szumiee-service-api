@@ -29,6 +29,11 @@ class Roster(BaseModel):
     items: list[RosterMember]
 
 
+def _account_name(account_alias: str) -> str:
+    """读取业务账号 personal 复合字段中的展示姓名。"""
+    return f"({account_alias}.personal).name"
+
+
 @router.get("/{scope}/roster", operation_id="readStaffRoster")
 def roster(scope: str, request: Request, user: Identity = Depends(me)) -> Roster:
     """按登录人的当前助教或部长职责读取有选课的学员名单。"""
@@ -66,7 +71,7 @@ def roster(scope: str, request: Request, user: Identity = Depends(me)) -> Roster
         params["staff_id"] = user.id
 
     query = f"""
-        select distinct a.account_id as id, a.name
+        select distinct a.account_id as id, {_account_name('a')} as name
         from {BUSINESS_SCHEMA}.account a
         where {assignment_filter}
         order by a.account_id

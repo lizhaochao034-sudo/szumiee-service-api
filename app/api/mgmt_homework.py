@@ -172,7 +172,8 @@ def read_management_homework_status(
     try:
         with engine.connect() as connection:
             connection.exec_driver_sql('set transaction isolation level repeatable read, read only')
-            source = [ManagementHomeworkSourceRow.model_validate(row) for row in reader(connection)]
+            source = [ManagementHomeworkSourceRow.model_validate(row)
+                      for row in reader(connection, user.id)]
         seen_submissions = set()
         seen_students = {}
         seen_courses = {}

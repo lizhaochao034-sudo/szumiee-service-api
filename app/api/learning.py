@@ -128,7 +128,7 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
     """
     courses = connection.execute(sa.text(f"""
         select c.course_id, c.name, c.level, e.submission_id, recorded.account_completed, recorded.account_finished_at,
-               coalesce(lecturers.names, t.name) as teacher_name, tutors.names as ta_name
+               coalesce(lecturers.names, (t.personal).name) as teacher_name, tutors.names as ta_name
         from {SCHEMA}.course c
         join {SCHEMA}.enrollment e on e.course_id = c.course_id
         left join ({ACCOUNT_COMPLETIONS}) recorded on recorded.course_id = c.course_id
@@ -138,7 +138,7 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
             from {SCHEMA}.course_lecturers l where l.course_id = c.course_id
         ) lecturers on true
         left join lateral (
-            select string_agg(a.name, '、' order by a.name, a.account_id) as names
+            select string_agg((a.personal).name, '、' order by (a.personal).name, a.account_id) as names
             from {SCHEMA}.account a where exists (
                 select 1 from {SCHEMA}.current_tutors ct
                 where ct.student_account_id = e.account_id and ct.course_id = c.course_id

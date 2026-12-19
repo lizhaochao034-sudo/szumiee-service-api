@@ -35,6 +35,23 @@ class StaffRosterTests(unittest.IsolatedAsyncioTestCase):
             staff.roster('ta', request, user)
         self.assertEqual(error.exception.status_code, 422)
 
+    def test_roster_reads_business_name_from_personal_composite(self):
+        """正式 SQL 使用业务账号复合姓名，并保留当前负责和选课范围。"""
+        engine = MagicMock()
+        connection = engine.connect.return_value.__enter__.return_value
+        connection.execute.return_value.mappings.return_value = [{'id': 'sample-a', 'name': '甲'}]
+        request = SimpleNamespace(query_params={})
+        user = SimpleNamespace(id='tutor', menu_scopes=['ta'])
+        with patch.object(staff, 'auth_settings', return_value=(None, engine, None, None)):
+            result = staff.roster('ta', request, user)
+
+        self.assertEqual([item.model_dump() for item in result.items], [{'id': 'sample-a', 'name': '甲'}])
+        query = str(connection.execute.call_args.args[0])
+        self.assertIn('(a.personal).name as name', query)
+        self.assertIn('current_tutors', query)
+        self.assertIn('enrollment', query)
+        self.assertNotIn('a.name', query)
+
     async def request(self, path, method="GET", cookie="", body=None):
         """直接执行 ASGI 请求并收集响应。"""
         sent = []
@@ -101,6 +118,7 @@ class StaffRosterTests(unittest.IsolatedAsyncioTestCase):
             patch.object(auth, "auth_settings", return_value=settings),
             patch.object(staff, "auth_settings", return_value=settings),
             patch.object(staff, "BUSINESS_SCHEMA", "main"),
+            patch.object(staff, "_account_name", side_effect=lambda account_alias: f"{account_alias}.name"),
             patch.object(auth.accounts, "password_hash_of", return_value="synthetic"),
             patch.object(auth, "verify_password", return_value=True),
             patch.object(auth.accounts, "claim_session", side_effect=claim),

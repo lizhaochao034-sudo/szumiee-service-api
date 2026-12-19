@@ -355,7 +355,7 @@ class AccountApplicationReader:
         return [_current_application(row) for row in rows]
 
     def locked_courses(self, connection, account_id: str) -> set[str] | None:
-        """锁定待办理申请的逐课材料；证据缺失时返回未知而不放开写入。"""
+        """锁定待办理申请的逐课材料；证据缺失或表不存在时返回未知。"""
         pending = connection.execute(sa.text(f"""
             select certification_id
             from {SCHEMA}.certification
@@ -371,14 +371,21 @@ class AccountApplicationReader:
             where student_id = :aid and certification_id in :ids
             order by certification_id, course_id
         """).bindparams(sa.bindparam("ids", expanding=True))
-        rows = connection.execute(evidence_query, {"aid": account_id, "ids": pending}).mappings().all()
+        try:
+            with connection.begin_nested():
+                rows = connection.execute(evidence_query, {"aid": account_id, "ids": pending}).mappings().all()
+        except sa.exc.ProgrammingError as error:
+            if getattr(error.orig, "sqlstate", None) != "42P01":
+                raise
+            return None
+
         recorded = {str(row["certification_id"]) for row in rows}
         if not rows or recorded != {str(identifier) for identifier in pending}:
             return None
-        courses = {str(row["course_id"]) for row in rows}
-        if any(not course_id.strip() for course_id in courses):
+        course_ids = [row["course_id"] for row in rows]
+        if any(not isinstance(course_id, str) or not course_id.strip() for course_id in course_ids):
             return None
-        return courses
+        return set(course_ids)
 
 
 def _current_application(row: sa.RowMapping) -> CurrentApplication:

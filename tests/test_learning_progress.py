@@ -58,6 +58,25 @@ class ReadConnection:
 class LearningProgressTests(unittest.TestCase):
     """从现有处理器验证页面能观察到的结果。"""
 
+    def test_catalogue_uses_account_personal_names(self):
+        """业务账号姓名来自 personal 复合字段，不依赖独立 name 列。"""
+        class CaptureConnection:
+            query = ''
+
+            def execute(self, statement, params):
+                self.query = str(statement)
+                raise RuntimeError('captured first catalogue query')
+
+        connection = CaptureConnection()
+        with self.assertRaisesRegex(RuntimeError, 'captured first catalogue query'):
+            learning._catalogue(connection, 'student')
+
+        self.assertIn('coalesce(lecturers.names, (t.personal).name)', connection.query)
+        self.assertIn("string_agg((a.personal).name, '、' order by (a.personal).name, a.account_id)",
+                      connection.query)
+        self.assertNotIn('t.name', connection.query)
+        self.assertNotIn('a.name', connection.query)
+
     def test_openapi_matches_routes(self):
         """路由或响应模型变更后必须重新导出。"""
         snapshot = Path(__file__).resolve().parents[1] / 'docs' / 'learning.openapi.json'
