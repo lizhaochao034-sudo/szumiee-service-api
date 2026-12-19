@@ -184,6 +184,38 @@ def identity_by_session(connection, table: sa.Table, account_id, session_id) -> 
     ).mappings().one_or_none()
 
 
+def restore_cleared_session(connection, table: sa.Table, account_id, session_id) -> bool:
+    """恢复业务账号集合刷新时清空的同一会话。
+
+    仅用于本次已通过签名和账户核对的业务账号会话。账号仍没有任何 active
+    职务且会话位为空时，才把同一个 session_id 写回；若账号已被另一登录
+    替换会话，或有有效职务的账号被撤销会话，均不恢复。
+
+    Args:
+        connection: 调用方用于恢复会话的数据库连接。
+        table: 当前认证模式使用的账号表。
+        account_id: 令牌中的账号标识。
+        session_id: 令牌中已核对的会话标识。
+
+    Returns:
+        成功恢复同一会话时为 True，否则为 False。
+    """
+    if not _is_business_account(table):
+        return False
+    preparer = connection.dialect.identifier_preparer
+    qualified_table = f"{preparer.quote_schema(table.schema)}.{preparer.quote(table.name)}"
+    duties_column = preparer.quote("职务")
+    restored = connection.execute(sa.text(f"""
+        UPDATE {qualified_table}
+        SET session_id = :session_id
+        WHERE account_id = :account_id
+          AND session_id IS NULL
+          AND cardinality(({duties_column}).active) = 0
+        RETURNING account_id
+    """), {'account_id': account_id, 'session_id': session_id}).scalar_one_or_none()
+    return restored is not None
+
+
 def clear_session(connection, table: sa.Table, account_id, session_id) -> None:
     """仅撤销与指定账号和会话标识同时匹配的会话。
 

@@ -4,8 +4,10 @@
 """
 
 from fastapi import FastAPI
+from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import router as auth_router
+from app.api.session_continuity import restore_session_after_write, should_restore_after_write
 from app.api.account_achievements import AccountAchievementStore
 from app.api.account_application_store import AccountApplicationStore
 from app.api.account_notice import AccountNoticeWriter
@@ -95,3 +97,12 @@ app.include_router(report_actions_router)
 app.include_router(staff_router)
 app.include_router(students_router)
 app.include_router(reminders_router)
+
+
+@app.middleware('http')
+async def keep_session_after_account_refresh(request, call_next):
+    """业务写入成功后恢复被账号集合触发器清空的本人会话。"""
+    response = await call_next(request)
+    if should_restore_after_write(request.method, request.url.path, response.status_code):
+        await run_in_threadpool(restore_session_after_write, request)
+    return response
