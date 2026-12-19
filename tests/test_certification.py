@@ -129,6 +129,26 @@ class ApplicationTests(TestCase):
         self.assertIn('granted.level = c.level', query)
         self.assertNotIn('granted.certification_id', query)
 
+    def test_rejection_reason_is_only_serialized_for_rejected_real_rows(self):
+        """旧申请响应不多出新空键；真实退回项带出数据库中的原因。"""
+        submitted = 1_797_000_000_000
+        pending = _current_application({
+            'id': 'pending', 'level': '初阶', 'submitted_at': submitted, 'status': 'submitted',
+            'minister_at': None, 'admin_at': None, 'granted': False, 'reject_reason': None,
+        })
+        self.assertEqual(set(pending.model_dump(mode='json')), {'id', 'level', 'submittedAt', 'status'})
+        rejected = _current_application({
+            'id': 'returned', 'level': '初阶', 'submitted_at': submitted, 'status': 'rejected',
+            'minister_at': None, 'admin_at': None, 'granted': False, 'reject_reason': ' 材料需补充 ',
+        })
+        dumped = rejected.model_dump(mode='json')
+        self.assertEqual(dumped['rejectionReason'], '材料需补充')
+        no_reason = _current_application({
+            'id': 'returned-no-text', 'level': '初阶', 'submitted_at': submitted, 'status': 'rejected',
+            'minister_at': None, 'admin_at': None, 'granted': False, 'reject_reason': None,
+        })
+        self.assertNotIn('rejectionReason', no_reason.model_dump(mode='json'))
+
     def test_database_application_reader_has_no_effect_for_missing_records(self):
         """本人没有等级申请时返回可核实的空记录。"""
         self.connection.execute.return_value.mappings.return_value.all.return_value = []

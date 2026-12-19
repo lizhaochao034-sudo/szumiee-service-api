@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from typing import Annotated, Literal, Protocol
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_serializer
 import sqlalchemy as sa
 
 from app.api.auth import AuthRoute, check_origin
@@ -283,6 +283,14 @@ class CurrentApplication(BaseModel):
     submittedAt: AwareDatetime | None
     status: Literal['pendingMinister', 'pendingAdmin', 'granted', 'rejected', 'unknown']
     rejectionReason: str | None = Field(default=None, description='真实驳回原因，未驳回或来源未提供时为空')
+
+    @model_serializer(mode='wrap')
+    def omit_empty_reason(self, handler):
+        """未驳回的既有响应保持原字段集合，只对真实退回项附带原因。"""
+        data = handler(self)
+        if data.get('rejectionReason') is None:
+            data.pop('rejectionReason', None)
+        return data
 
 
 class MyApplications(BaseModel):
