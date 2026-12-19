@@ -12,7 +12,7 @@ FastAPI + SQLAlchemy + PostgreSQL。实现登录、学习进度、本人作业�
 | 账号来源 | 业务表 `zg.account`（`AUTH_MODE=account`） |
 | 已实现 | 登录、当前用户、登出；学习进度读取与勾选；部长学生概览、课程矩阵、当前汇报申请与学员只读学习树 |
 | 本机隔离验证 | PostgreSQL 材料存储、上传与下载、草稿重开、首次提交、助教队列与经办、站内提醒、工作台统计与待办、本人待办读写 |
-| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、改期、正式消息接入、正式待办存储；共享库尚未执行 `0003` 材料迁移或 `0004` 规划迁移 |
+| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、改期、正式消息接入；共享库尚未执行 `0003` 材料、`0004` 规划或 `0005` 待办迁移 |
 
 ## 本地复现
 
@@ -129,7 +129,8 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `app/api/learning.py` | 学习进度读写；等级申请后对应必做锁定，未接入申请来源时必做只读 |
 | `app/api/plans.py` | 本人四层规划 API；业务账号模式接入应用专属 PostgreSQL 表，部署前须执行获批的 `0004` 迁移 |
 | `app/api/account_plan_store.py` | 业务账号模式下本人规划的 PostgreSQL 读写适配 |
-| `app/api/todos.py` | 本人待办筛选、增改、勾选、删除与撤销；关联任务共用学习进度，未配置存储时返回 503 |
+| `app/api/todos.py` | 本人待办筛选、增改、勾选、删除与撤销；关联任务共用学习进度 |
+| `app/api/account_todo_store.py` | 业务账号模式下待办的 PostgreSQL 持久化及正式学习数据读取 |
 | `app/api/messages.py` | 按 `zg.received_message` 读取本人收件；已读和移除只更新本人的收件副本 |
 | `app/api/profile.py` | 本人九项只读档案接入 `zg.account`；认定等级复用只读认定适配，来源异常返回 503 |
 | `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
@@ -153,7 +154,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `tests/test_onsite.py` | 当场确认请求字段、十进制文本、未通过必填原因及回执精度 |
 | `app/core/accounts.py` | 账号表适配（业务表 / 独立表） |
 | `app/core/security.py` | Argon2 校验、JWT 签发与验证 |
-| `migrations/` | Alembic 迁移（`0002` 为学习进度，`0003` 为永久附件结构，`0004` 为本人规划；永久用户数据迁移不允许自动降级删除） |
+| `migrations/` | Alembic 迁移（`0002` 为学习进度，`0003` 为永久附件结构，`0004` 为本人规划，`0005` 为本人待办；永久用户数据迁移不允许自动降级删除） |
 | `scripts/` | 建联调账号、补表结构 |
 
 ## Python 注释约定
