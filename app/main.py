@@ -6,6 +6,7 @@
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.account_application_store import AccountApplicationStore
 from app.api.account_notice import AccountNoticeWriter
 from app.api.account_reminder_store import AccountReminderStore
 from app.api.account_plan_store import AccountPlanStore
@@ -14,7 +15,7 @@ from app.api.account_round_store import AccountRoundStore
 from app.api.account_route_snapshot import AccountRouteSnapshot
 from app.api.account_todo_store import AccountTodoStore
 from app.api.account_student_stores import AccountManagementStudentStore, AccountStudentStore
-from app.api.certification import AccountApplicationReader, router as certification_router
+from app.api.certification import router as certification_router
 from app.api.health import router as health_router
 from app.api.history import router as history_router
 from app.api.homework import router as homework_router
@@ -54,7 +55,9 @@ if AUTH_MODE == 'account':
     app.state.student_store = AccountStudentStore()
     app.state.management_student_store = AccountManagementStudentStore()
     app.state.profile_store = AccountProfileStore()
-    app.state.application_reader = AccountApplicationReader()
+    application_store = AccountApplicationStore()
+    app.state.application_reader = application_store
+    app.state.application_store = application_store
     app.state.inbox_store = AccountInboxStore()
     notice_writer = AccountNoticeWriter()
     app.state.review_notice = notice_writer
