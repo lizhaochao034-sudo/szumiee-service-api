@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, field
 from starlette.requests import ClientDisconnect
 from starlette.concurrency import run_in_threadpool
 
+from app.api import account_homework_drafts as service_drafts
 from app.api.auth import check_origin
 from app.api.learning import SCHEMA, _lock_progress, current_account
 from app.api.learning_models import InvalidProgress, ProgressError
@@ -190,7 +191,11 @@ def _draft(request: Request, response: Response, course_id: str, assignment_id: 
     params = vars(owner).copy()
     try:
         with accounts.engine_for(request.app.state.settings).begin() as connection:
+            real_drafts = service_drafts.uses_service_drafts(connection)
             row = _editable(connection, params, changes is not None)
+            if real_drafts:
+                row = service_drafts.read_draft(connection, account_id, course_id, assignment_id,
+                                                lock=changes is not None)
             if changes is not None:
                 if 'expectedUpdatedAt' in changes.model_fields_set:
                     if (row is None) != (changes.expectedUpdatedAt is None) or (
@@ -210,28 +215,30 @@ def _draft(request: Request, response: Response, course_id: str, assignment_id: 
                     params[f'{kind}_name'] = name
                 if row is None:
                     params['id'] = str(uuid4())
-                    statement = f"""
-                        insert into {SCHEMA}.submission
-                            (submission_id, student_account_id, course_id, assignment_id, status, repository_url,
-                             ppt_oss_key, ppt_original_name, video_oss_key, video_original_name, saved_at)
-                        values (:id, :account, :course, :assignment, 'draft', :repo,
-                                :ppt, :ppt_name, :video, :video_name, clock_timestamp())
-                    """
+                if real_drafts:
+                    row = service_drafts.save_draft(connection, row, params)
                 else:
-                    params['id'] = row['submission_id']
+                    if row is not None:
+                        params['id'] = row['submission_id']
                     statement = f"""
-                        update {SCHEMA}.submission set repository_url = :repo,
-                            saved_at = greatest(clock_timestamp(), saved_at + interval '1 microsecond'),
-                            ppt_oss_key = coalesce(:ppt, ppt_oss_key),
-                            ppt_original_name = coalesce(:ppt_name, ppt_original_name),
-                            video_oss_key = coalesce(:video, video_oss_key),
-                            video_original_name = coalesce(:video_name, video_original_name)
-                        where submission_id = :id and student_account_id = :account and course_id = :course
-                          and assignment_id = :assignment and status = 'draft' and submitted_at is null
-                    """
-                statement += ''' returning repository_url, saved_at, ppt_oss_key, ppt_original_name,
-                                          video_oss_key, video_original_name'''
-                row = connection.execute(sa.text(statement), params).mappings().first()
+                            insert into {SCHEMA}.submission
+                                (submission_id, student_account_id, course_id, assignment_id, status, repository_url,
+                                 ppt_oss_key, ppt_original_name, video_oss_key, video_original_name, saved_at)
+                            values (:id, :account, :course, :assignment, 'draft', :repo,
+                                    :ppt, :ppt_name, :video, :video_name, clock_timestamp())
+                        """ if row is None else f"""
+                            update {SCHEMA}.submission set repository_url = :repo,
+                                saved_at = greatest(clock_timestamp(), saved_at + interval '1 microsecond'),
+                                ppt_oss_key = coalesce(:ppt, ppt_oss_key),
+                                ppt_original_name = coalesce(:ppt_name, ppt_original_name),
+                                video_oss_key = coalesce(:video, video_oss_key),
+                                video_original_name = coalesce(:video_name, video_original_name)
+                            where submission_id = :id and student_account_id = :account and course_id = :course
+                              and assignment_id = :assignment and status = 'draft' and submitted_at is null
+                        """
+                    statement += ''' returning repository_url, saved_at, ppt_oss_key, ppt_original_name,
+                                              video_oss_key, video_original_name'''
+                    row = connection.execute(sa.text(statement), params).mappings().first()
                 if row is None:
                     raise HTTPException(409, '草稿状态已变化，请重新打开')
             if row is None:
@@ -390,9 +397,61 @@ def check_submission_ready(connection, owner: Assignment, store: MaterialStore |
     _check_materials(owner, store, row)
 
 
+def _submit_service(connection, owner: Assignment, version: datetime,
+                    store: MaterialStore | None) -> SubmissionReceipt:
+    """把应用草稿首次写成真实 submission，并保留同版本重试的首次回执。"""
+    params = vars(owner).copy()
+    row = service_drafts.read_draft(connection, owner.account, owner.course, owner.assignment, lock=True)
+    if row is None:
+        raise HTTPException(409, '材料草稿已更新，请重新确认')
+    if row['submitted_submission_id'] is not None:
+        if row['saved_at'] != version:
+            raise HTTPException(409, '材料草稿已更新，请重新确认')
+        submitted = connection.execute(sa.text(f"""
+            select submitted_at from {SCHEMA}.submission
+            where submission_id = :id and student_account_id = :account
+              and course_id = :course and assignment_id = :assignment and submitted_at is not null
+        """), {'id': row['submitted_submission_id'], **params}).scalar_one_or_none()
+        if submitted is None:
+            raise HTTPException(409, '当前课程已有提交，请刷新学习进度')
+        return SubmissionReceipt(id=row['submitted_submission_id'], courseId=owner.course,
+                                 assignmentId=owner.assignment, status='review', round=1, submittedAt=submitted)
+    _editable(connection, params, True)
+    if row['saved_at'] != version:
+        raise HTTPException(409, '材料草稿已更新，请重新确认')
+    check_submission_ready(connection, owner, store, row)
+    params['id'] = str(uuid4())
+    submitted = connection.execute(sa.text(f"""
+        insert into {SCHEMA}.submission
+            (submission_id, student_account_id, course_id, assignment_id, status,
+             repository_url, ppt_oss_key, ppt_original_name, video_oss_key, video_original_name,
+             saved_at, submitted_at)
+        values (:id, :account, :course, :assignment, 'submitted', :repository_url,
+                :ppt_oss_key, :ppt_original_name, :video_oss_key, :video_original_name,
+                clock_timestamp(), clock_timestamp())
+        returning submitted_at
+    """), {**params, **{key: row[key] for key in (
+        'repository_url', 'ppt_oss_key', 'ppt_original_name', 'video_oss_key', 'video_original_name')}}
+    ).scalar_one_or_none()
+    if submitted is None:
+        raise HTTPException(409, '材料草稿已更新，请重新确认')
+    changed = connection.execute(sa.text(f"""
+        update {SCHEMA}.enrollment set submission_id = :id
+        where account_id = :account and course_id = :course and submission_id is null
+    """), params)
+    if changed.rowcount != 1:
+        raise HTTPException(409, '选课记录已变化，请刷新学习进度')
+    if not service_drafts.mark_submitted(connection, row['draft_id'], params['id']):
+        raise HTTPException(409, '材料草稿已更新，请重新确认')
+    return SubmissionReceipt(id=params['id'], courseId=owner.course, assignmentId=owner.assignment,
+                             status='review', round=1, submittedAt=submitted)
+
+
 def _submit(connection, owner: Assignment, version: datetime, store: MaterialStore | None) -> SubmissionReceipt:
     """锁顺序与进度写入一致，复核必做和草稿后将同一条记录转入审核。"""
     _lock_progress(connection, owner.account)
+    if service_drafts.uses_service_drafts(connection):
+        return _submit_service(connection, owner, version, store)
     params = vars(owner).copy()
     reference, row = _current(connection, params, True)
     if not row or row['saved_at'] != version:
