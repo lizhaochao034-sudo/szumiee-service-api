@@ -6,6 +6,7 @@
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.account_reminder_store import AccountReminderStore
 from app.api.account_plan_store import AccountPlanStore
 from app.api.account_todo_store import AccountTodoStore
 from app.api.account_student_stores import AccountManagementStudentStore, AccountStudentStore
@@ -51,6 +52,7 @@ if AUTH_MODE == 'account':
     app.state.profile_store = AccountProfileStore()
     app.state.application_reader = AccountApplicationReader()
     app.state.inbox_store = AccountInboxStore()
+    app.state.reminder_store = AccountReminderStore()
     if settings.material_storage_enabled:
         app.state.material_store = DatabaseMaterialStore(lambda: engine_for(settings))
 app.include_router(auth_router)

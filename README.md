@@ -12,7 +12,7 @@ FastAPI + SQLAlchemy + PostgreSQL。实现登录、学习进度、本人作业�
 | 账号来源 | 业务表 `zg.account`（`AUTH_MODE=account`） |
 | 已实现 | 登录、当前用户、登出；学习进度读取与勾选；部长学生概览、课程矩阵、当前汇报申请与学员只读学习树 |
 | 本机隔离验证 | PostgreSQL 材料存储、上传与下载、草稿重开、首次提交、助教队列与经办、站内提醒、工作台统计与待办、本人待办读写 |
-| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、改期、正式消息接入；共享库尚未执行 `0003` 材料、`0004` 规划或 `0005` 待办迁移 |
+| 未接入／未发布 | OSS（本期不使用）、文件内容核验、重提、改期、审核／排期等业务通知；TA-04 正式提醒已写适配但待 `0006` 获批部署；共享库尚未执行 `0003`～`0006` |
 
 ## 本地复现
 
@@ -26,7 +26,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8002
 
 健康检查 `GET /health` 返回 `{"status":"ok"}`。
 
-数据库已有 `0002` 结构时可启动基础学习接口。`0003`～`0005` 是新增应用表迁移；共享数据库未部署，须经数据库负责人审查和授权后再执行 `upgrade head`。仅对获批的目标数据库执行：
+数据库已有 `0002` 结构时可启动基础学习接口。`0003`～`0006` 是新增应用表迁移；共享数据库未部署，须经数据库负责人审查和授权后再执行 `upgrade head`。仅对获批的目标数据库执行：
 
 ```bash
 export MIGRATION_DATABASE_URL=$DATABASE_URL ALEMBIC_VERSION_SCHEMA=zg
@@ -63,7 +63,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `ALEMBIC_VERSION_SCHEMA` | 迁移时 | `service_auth` | 业务库填 `zg` |
 | `SERVICE_STORAGE_ROLE` | 迁移时 | 无 | 可选；由授权迁移者授予应用存储表的最小运行权限 |
 
-`0004_personal_plans`、`0005_personal_todos` 未部署时，对应本人规划和待办接口保持不可用；不回退到旧表或演示数据。当前共享数据库尚未执行 `0003`～`0005`，未部署 `0003` 前不要启用材料存储。
+`0004_personal_plans`、`0005_personal_todos`、`0006_reminder_deliveries` 未部署时，对应本人规划、待办和 TA-04 正式提醒接口保持不可用；不回退到旧表或演示数据。`0006` 另需由迁移授权应用角色对既有 `zg.message`、`zg.received_message` 获得最小读写权限。当前共享数据库尚未执行 `0003`～`0006`，未部署 `0003` 前不要启用材料存储。MG-05 正式提醒未装配，待风险状态来源明确。
 
 ## 接口
 
@@ -86,6 +86,8 @@ uv run python -m scripts.bootstrap_demo_accounts
 `app/api/mgmt_students.py` 提供 MG-01 阶段概览、MG-02 阶段课程矩阵、MG-04 部长只读关注列表和 MG-06 部长只读学员学习树。MG-01/02/04 的业务账号名单由 `AccountManagementStudentStore` 按当前部长范围与选课读取；MG-04 正式来源只返回未知风险状态，不推算状态或发送提醒。MG-06 仍须正式核对部长范围与学员当前版本，缺少适配或来源冲突时返回 503。
 
 `app/api/mgmt_homework.py` 提供 MG-03 部长当前汇报申请列表，只读当前选课指向的已提交轮次。业务账号模式按部长级成员范围关联本人选课；四步状态与等级认证前置检查互不阻塞，异常关联返回 503。查询映射尚未在服务器 PostgreSQL 验证。
+
+`app/api/reminders.py` 的 TA-04 在业务账号模式由 `AccountReminderStore` 复核当前任命、同课程负责关系与本人选课，并在同一事务写入站内消息、未读收件和应用回执。只有 `0006_reminder_deliveries` 及其最小权限经数据库负责人批准部署后才可用。MG-05 因正式关注风险状态未知而继续关闭。
 
 ### 学习进度
 
@@ -133,6 +135,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `app/api/todos.py` | 本人待办筛选、增改、勾选、删除与撤销；关联任务共用学习进度 |
 | `app/api/account_todo_store.py` | 业务账号模式下待办的 PostgreSQL 持久化及正式学习数据读取 |
 | `app/api/messages.py` | 按 `zg.received_message` 读取本人收件；已读和移除只更新本人的收件副本 |
+| `app/api/account_reminder_store.py` | TA-04 业务账号提醒范围、回执幂等、同日去重及正式消息写入 |
 | `app/api/profile.py` | 本人九项只读档案接入 `zg.account`；认定等级复用只读认定适配，来源异常返回 503 |
 | `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
 | `app/api/chat_history.py` | 本人会话标题搜索与只读详情；仅隔离适配提供截止时刻，超期不读正文，未接入返回 503 |
@@ -155,7 +158,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `tests/test_onsite.py` | 当场确认请求字段、十进制文本、未通过必填原因及回执精度 |
 | `app/core/accounts.py` | 账号表适配（业务表 / 独立表） |
 | `app/core/security.py` | Argon2 校验、JWT 签发与验证 |
-| `migrations/` | Alembic 迁移（`0002` 为学习进度，`0003` 为永久附件结构，`0004` 为本人规划，`0005` 为本人待办；永久用户数据迁移不允许自动降级删除） |
+| `migrations/` | Alembic 迁移（`0002` 为学习进度，`0003` 为永久附件结构，`0004` 为本人规划，`0005` 为本人待办，`0006` 为站内提醒回执；永久用户数据迁移不允许自动降级删除） |
 | `scripts/` | 建联调账号、补表结构 |
 
 ## Python 注释约定
