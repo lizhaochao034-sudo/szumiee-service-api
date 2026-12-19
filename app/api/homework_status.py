@@ -39,6 +39,13 @@ def normalize_homework_status(value: str | None) -> HomeworkStage | None:
     return _STAGES.get(value.strip().lower())
 
 
+def display_homework_status(value: str | None) -> str | None:
+    """只把真实账号库的五态转成界面契约值，旧样本的原始标签保持不变。"""
+    if value and value.strip() in _REAL_STATUSES:
+        return _STAGES[value.strip()]
+    return value
+
+
 def homework_transition(current: str, target: HomeworkStage) -> str:
     """按当前记录所在的状态族选择写入值，兼容旧隔离样本与真实账号库。"""
     return (_REAL_TARGETS if current in _REAL_STATUSES else _LEGACY_TARGETS)[target]

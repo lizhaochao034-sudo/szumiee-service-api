@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.homework_status import normalize_homework_status
+from app.api.homework_status import display_homework_status, normalize_homework_status
 from app.api.learning_models import InvalidProgress, Progress, ProgressError, UpdatedProgress
 from app.core import accounts
 from app.core.security import COOKIE_NAME, read_token
@@ -292,7 +292,7 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
                   "resubmitFrom": (homework['submission_id'] if allow_resubmit and stage == 'rejected'
                                    and homework['publication'] in ('published', '已发布') and not homework['passed']
                                    else None),
-                  "status": stage or homework["status"] or "", "url": "", "reviewComment": review_comment,
+                  "status": display_homework_status(homework["status"]) or "", "url": "", "reviewComment": review_comment,
                   "schedule": schedule}
                 if homework else None
             ),
