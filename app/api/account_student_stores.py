@@ -186,7 +186,6 @@ class AccountManagementStudentStore:
             from {schema}.current_staff_scope css
             join {schema}.enrollment e
               on e.account_id = css.member_account_id
-             and e.course_id = css.course_id
             left join {schema}.submission item on item.submission_id = e.submission_id
             left join {schema}.account student on student.account_id = item.student_account_id
             left join {schema}.course course on course.course_id = item.course_id
@@ -202,10 +201,10 @@ class AccountManagementStudentStore:
                   and work.submission_id = item.submission_id
             ) assignment on true
             left join lateral (
-                select count(distinct task.task_id) filter (
+                select count(distinct (task.chapter_id, task.task_id)) filter (
                            where task.requirement = 'required'
                        ) as required_count,
-                       count(distinct task.task_id) filter (
+                       count(distinct (task.chapter_id, task.task_id)) filter (
                            where task.requirement = 'required' and progress.done is true
                        ) as completed_count
                 from {schema}.chapter chapter

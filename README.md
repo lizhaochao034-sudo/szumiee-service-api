@@ -83,9 +83,9 @@ uv run python -m scripts.bootstrap_demo_accounts
 
 `app/api/students.py` 中的 TA-02、03、06 提供按负责课程筛选的六列名单、逐课进度和 CSV。只在隔离服务注入 `student_store`，缺少来源返回 503。状态在隔离样本中明确标注，未设定正式预警阈值。
 
-`app/api/mgmt_students.py` 提供 MG-01 阶段概览、MG-02 阶段课程矩阵、MG-04 部长只读关注列表和 MG-06 部长只读学员学习树。正式名册适配器尚未接入；MG-04 仅在隔离样本中读取显式虚拟标签，响应标明 `source=virtual`、`thresholdStatus=thresholdPending` 且 `count=null`，不推算状态或发送提醒。MG-06 必须由适配器核对部长范围与学员当前版本，缺少适配或来源冲突时返回 503。
+`app/api/mgmt_students.py` 提供 MG-01 阶段概览、MG-02 阶段课程矩阵、MG-04 部长只读关注列表和 MG-06 部长只读学员学习树。MG-01/02/04 的业务账号名单由 `AccountManagementStudentStore` 按当前部长范围与选课读取；MG-04 正式来源只返回未知风险状态，不推算状态或发送提醒。MG-06 仍须正式核对部长范围与学员当前版本，缺少适配或来源冲突时返回 503。
 
-`app/api/mgmt_homework.py` 提供 MG-03 部长当前汇报申请列表，只读当前选课指向的已提交轮次。四步状态与等级认证前置检查互不阻塞；正式名册映射未接入，异常关联返回 503。
+`app/api/mgmt_homework.py` 提供 MG-03 部长当前汇报申请列表，只读当前选课指向的已提交轮次。业务账号模式按部长级成员范围关联本人选课；四步状态与等级认证前置检查互不阻塞，异常关联返回 503。查询映射尚未在服务器 PostgreSQL 验证。
 
 ### 学习进度
 
