@@ -138,6 +138,7 @@ uv run python -m scripts.bootstrap_demo_accounts
 | `app/api/account_reminder_store.py` | TA-04 业务账号提醒范围、回执幂等、同日去重及正式消息写入 |
 | `app/api/account_notice.py` | 调用方事务内的站内业务通知写入器；`app.main` 把它装配为审核、评分、汇报三个通知回调 |
 | `app/api/account_report_receipts.py` | 部长发布汇报批次的请求内容与首次成功回执；依赖待审批的 `0007_report_batch_receipts` |
+| `app/api/account_route_snapshot.py` | 从 `zg.account.route_id` 与 `zg.learning_route_release.snapshot` 读取本人当前已发布路线要求，供等级资格逐课核对；缺发布或格式不完整时保留待核对 |
 | `app/api/profile.py` | 本人九项只读档案接入 `zg.account`；认定等级复用只读认定适配，来源异常返回 503 |
 | `app/api/achievements.py` | 本人奖章总数、明细与项目；仅注入隔离适配，不从证书推算，未接入返回 503 |
 | `app/api/chat_history.py` | 本人会话标题搜索与只读详情；仅隔离适配提供截止时刻，超期不读正文，未接入返回 503 |
