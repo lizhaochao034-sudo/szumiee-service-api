@@ -992,6 +992,29 @@
         "title": "CreatePlan",
         "type": "object"
       },
+      "CreateReportBatch": {
+        "additionalProperties": false,
+        "description": "只新增全局唯一的批次名称，不创建虚构的汇报安排。",
+        "properties": {
+          "managerId": {
+            "minLength": 1,
+            "title": "Managerid",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "managerId",
+          "name"
+        ],
+        "title": "CreateReportBatch",
+        "type": "object"
+      },
       "CreateTodo": {
         "additionalProperties": false,
         "properties": {
@@ -1158,6 +1181,25 @@
           "status"
         ],
         "title": "CurrentApplication",
+        "type": "object"
+      },
+      "DeletedReportBatch": {
+        "description": "已删除的应用批次名称回执。",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DeletedReportBatch",
         "type": "object"
       },
       "DeletedTodo": {
@@ -4005,6 +4047,28 @@
         "title": "ReportAssignment",
         "type": "object"
       },
+      "ReportBatchCatalog": {
+        "description": "当前部长可复用的全部已保存自定义批次。",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SavedReportBatch"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "managerId": {
+            "title": "Managerid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "managerId",
+          "items"
+        ],
+        "title": "ReportBatchCatalog",
+        "type": "object"
+      },
       "ReportCandidate": {
         "properties": {
           "approvedAt": {
@@ -4803,6 +4867,33 @@
           "repoUrl"
         ],
         "title": "SaveDraft",
+        "type": "object"
+      },
+      "SavedReportBatch": {
+        "description": "尚未与已发布安排合并展示的应用保存批次。",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt"
+        ],
+        "title": "SavedReportBatch",
         "type": "object"
       },
       "ScoreConfirmation": {
@@ -10038,6 +10129,271 @@
         "summary": "Publish Batch",
         "tags": [
           "report-publishing"
+        ]
+      }
+    },
+    "/api/v1/mgmt/report-batches/catalog": {
+      "get": {
+        "description": "按最新优先顺序返回所有已保存的自定义批次名称。",
+        "operationId": "readReportBatchCatalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportBatchCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Read Report Batch Catalog",
+        "tags": [
+          "report-batching"
+        ]
+      },
+      "post": {
+        "description": "新建即保存名称；与已发布或已保存批次同名时拒绝重复记录。",
+        "operationId": "createReportBatchCatalogEntry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedReportBatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Report Batch Catalog Entry",
+        "tags": [
+          "report-batching"
+        ]
+      }
+    },
+    "/api/v1/mgmt/report-batches/catalog/{id}": {
+      "delete": {
+        "description": "仅删除未用于任何真实发布安排的自定义批次。",
+        "operationId": "deleteReportBatchCatalogEntry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedReportBatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Delete Report Batch Catalog Entry",
+        "tags": [
+          "report-batching"
         ]
       }
     },

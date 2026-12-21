@@ -25,6 +25,7 @@ from app.api.onsite import router as onsite_router
 from app.api.plans import router as plans_router
 from app.api.publish import router as publish_router
 from app.api.report_actions import router as report_actions_router
+from app.api.report_batch_catalog import router as report_batch_catalog_router
 from app.api.resubmission import router as resubmission_router
 from app.api.review import router as review_router
 from app.api.todos import router as todos_router
@@ -59,6 +60,7 @@ def export_schema() -> str:
     application.include_router(onsite_router)
     application.include_router(publish_router)
     application.include_router(report_actions_router)
+    application.include_router(report_batch_catalog_router)
     return json.dumps(application.openapi(), ensure_ascii=False, indent=2, sort_keys=True) + '\n'
 
 

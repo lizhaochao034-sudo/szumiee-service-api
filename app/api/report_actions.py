@@ -221,7 +221,12 @@ def publish_batch(body: PublishRequest, request: Request, user: Identity = Depen
         """), {'name': body.batchName}).scalars().all()
         if len(matches) > 1 or (matches and not matches[0]):
             raise HTTPException(409, '同名历史批次归属待核对')
-        batch_id = matches[0] if matches else str(uuid4())
+        if matches:
+            batch_id = matches[0]
+        else:
+            catalog = getattr(request.app.state, 'report_batch_store', None)
+            saved = catalog.find_by_name(connection, body.batchName) if catalog is not None else None
+            batch_id = saved['id'] if saved else str(uuid4())
         existing = _batch_rows(connection, batch_id) if matches else []
         reviewer = body.assistantId
         if existing:

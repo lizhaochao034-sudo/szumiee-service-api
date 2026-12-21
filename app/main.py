@@ -14,6 +14,7 @@ from app.api.account_notice import AccountNoticeWriter
 from app.api.account_reminder_store import AccountReminderStore
 from app.api.account_plan_store import AccountPlanStore
 from app.api.account_report_receipts import AccountReportReceiptStore
+from app.api.account_report_batches import AccountReportBatchStore
 from app.api.account_round_store import AccountRoundStore
 from app.api.account_route_snapshot import AccountRouteSnapshot
 from app.api.account_todo_store import AccountTodoStore
@@ -36,6 +37,7 @@ from app.api.onsite import router as onsite_router
 from app.api.plans import router as plans_router
 from app.api.publish import router as publish_router
 from app.api.report_actions import router as report_actions_router
+from app.api.report_batch_catalog import router as report_batch_catalog_router
 from app.api.resubmission import router as resubmission_router
 from app.api.review import router as review_router
 from app.api.staff import router as staff_router
@@ -67,6 +69,7 @@ if AUTH_MODE == 'account':
     app.state.score_notice = notice_writer
     app.state.report_notice = notice_writer
     app.state.report_receipts = AccountReportReceiptStore()
+    app.state.report_batch_store = AccountReportBatchStore()
     app.state.route_snapshot = AccountRouteSnapshot()
     app.state.achievement_store = AccountAchievementStore()
     app.state.round_store = AccountRoundStore()
@@ -94,6 +97,7 @@ app.include_router(review_router)
 app.include_router(onsite_router)
 app.include_router(publish_router)
 app.include_router(report_actions_router)
+app.include_router(report_batch_catalog_router)
 app.include_router(staff_router)
 app.include_router(students_router)
 app.include_router(reminders_router)
