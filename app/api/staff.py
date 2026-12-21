@@ -60,15 +60,10 @@ def roster(scope: str, request: Request, user: Identity = Depends(me)) -> Roster
         assignment_filter = f"""
             exists (
                 select 1
-                from {BUSINESS_SCHEMA}.current_staff_scope css
-                join {BUSINESS_SCHEMA}.enrollment e
-                  on e.account_id = css.member_account_id
-                where css.member_account_id = a.account_id
-                  and css.staff_account_id = :staff_id
-                  and css.scope = 'department_head'
+                from {BUSINESS_SCHEMA}.enrollment e
+                where e.account_id = a.account_id
             )
         """
-        params["staff_id"] = user.id
 
     query = f"""
         select distinct a.account_id as id, {_account_name('a')} as name

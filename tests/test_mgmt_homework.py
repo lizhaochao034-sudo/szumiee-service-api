@@ -117,6 +117,18 @@ class ManagementHomeworkTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 403)
         self.reader.assert_not_called()
 
+    def test_ignores_legacy_unknown_status_without_hiding_real_applications(self):
+        """全局名册里的旧测试状态不是当前申请，不能令真实待排期列表整体失败。"""
+        legacy = self.row('legacy', '测试', 'course-c', '旧示例课程',
+                          datetime(2026, 12, 1, tzinfo=timezone.utc), review='通过', published=True)
+        self.reader.return_value = [self.rows[1], legacy]
+
+        result = read_management_homework_status(self.request, user=self.user)
+
+        self.assertEqual([(item.submissionId, item.status) for item in result.items],
+                         [('approved', 'pendingSchedule')])
+        self.assertEqual([course.id for course in result.courses], ['course-b'])
+
     def test_rejects_all_query_parameters(self):
         self.request.query_params = QueryParams('courseId=course-a')
 

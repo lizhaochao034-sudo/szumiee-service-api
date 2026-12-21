@@ -211,22 +211,19 @@ class AccountManagementStudentStore:
     attention_source = 'database'
 
     def _assignments(self, connection, manager_id: str) -> list[dict]:
-        """读取部长范围内的选课；没有显式在学标记时不猜测进度状态。"""
+        """部长可管理全部账号：读取全部选课；没有显式在学标记时不猜测进度状态。"""
         schema = _qualified_schema(connection)
         rows = connection.execute(sa.text(f"""
             select member.account_id as student_id,
                    coalesce((member.personal).name, '') as student_name,
                    c.course_id as course_id, c.name as course_name, c.level,
                    completion.completed
-            from {schema}.current_staff_scope css
-            join {schema}.enrollment e on e.account_id = css.member_account_id
+            from {schema}.enrollment e
             join {schema}.account member on member.account_id = e.account_id
             join {schema}.course c on c.course_id = e.course_id
             {_ACCOUNT_COMPLETION}
-            where css.staff_account_id = :manager_id
-              and css.scope = 'department_head'
             order by member.account_id, c.course_id
-        """), {'manager_id': manager_id}).mappings().all()
+        """), {}).mappings().all()
         return [dict(row) for row in rows]
 
     @staticmethod
@@ -293,9 +290,7 @@ class AccountManagementStudentStore:
                    end as "reportDate",
                    task_counts.required_count as "requiredTaskCount",
                    task_counts.completed_count as "completedRequiredTaskCount"
-            from {schema}.current_staff_scope css
-            join {schema}.enrollment e
-              on e.account_id = css.member_account_id
+            from {schema}.enrollment e
             left join {schema}.submission item on item.submission_id = e.submission_id
             left join {schema}.account student on student.account_id = item.student_account_id
             left join {schema}.course course on course.course_id = item.course_id
@@ -328,9 +323,7 @@ class AccountManagementStudentStore:
                  and progress.task_id = task.task_id
                 where chapter.course_id = e.course_id
             ) task_counts on true
-            where css.staff_account_id = :manager_id
-              and css.scope = 'department_head'
-              and e.submission_id is not null
+            where e.submission_id is not null
             order by e.account_id, e.course_id, item.submitted_at, item.submission_id
-        """), {'manager_id': manager_id}).mappings().all()
+        """), {}).mappings().all()
         return [dict(row) for row in rows]

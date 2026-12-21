@@ -136,13 +136,13 @@ class StaffRosterTests(unittest.IsolatedAsyncioTestCase):
                 ("student", ["student"], [], [], None, None),
                 ("ta-empty", ["ta"], [], [], [], None),
                 ("ta-assigned", ["ta"], [("sample-a", "c1"), ("sample-a", "c2")], [], ["sample-a"], None),
-                ("head-empty", ["mgmt"], [], [], None, []),
+                ("head-empty", ["mgmt"], [], [], None, ["sample-a", "sample-b"]),
                 ("head-other-scope", ["mgmt"], [], [
                     ("sample-tutor", "sample-a", "advisor", None),
-                ], None, []),
+                ], None, ["sample-a", "sample-b"]),
                 ("head-other-manager", ["mgmt"], [], [
                     ("someone-else", "sample-a", "department_head", None),
-                ], None, []),
+                ], None, ["sample-a", "sample-b"]),
                 ("head-assigned-deduplicated", ["mgmt"], [], [
                     ("sample-tutor", "sample-a", "department_head", None),
                     ("sample-tutor", "sample-a", "department_head", None),

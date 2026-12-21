@@ -110,11 +110,10 @@ class AccountStudentStoreTests(unittest.TestCase):
         self.assertEqual([row.state for row in rows], ['已完成', '待核对', '待核对'])
         self.assertEqual([row.phase for row in rows], ['basic', 'basic', None])
         query, params = self.query_and_params()
-        self.assertIn('current_staff_scope', query)
-        self.assertIn('css.staff_account_id = :manager_id', query)
-        self.assertIn("css.scope = 'department_head'", query)
-        self.assertIn('e.account_id = css.member_account_id', query)
-        self.assertEqual(params, {'manager_id': 'manager-1'})
+        self.assertNotIn('current_staff_scope', query)
+        self.assertIn('from "zg".enrollment e', query)
+        self.assertNotIn('css.', query)
+        self.assertEqual(params, {})
 
     def test_management_attention_keeps_risk_and_activity_unknown(self):
         self.set_rows([
@@ -145,8 +144,9 @@ class AccountStudentStoreTests(unittest.TestCase):
         self.assertEqual((rows[0].studentName, rows[0].courseName), ('样本学员', '初阶课程'))
         self.assertEqual((rows[0].phase, rows[0].state), ('basic', '已完成'))
         query, params = self.query_and_params()
-        self.assertIn('current_staff_scope', query)
-        self.assertEqual(params, {'manager_id': 'manager-1'})
+        self.assertNotIn('current_staff_scope', query)
+        self.assertIn('from "zg".enrollment e', query)
+        self.assertEqual(params, {})
 
     def test_management_homework_uses_current_scope_and_left_joins(self):
         row = {
@@ -170,10 +170,10 @@ class AccountStudentStoreTests(unittest.TestCase):
         self.assertIn('left join "zg".material_review decision', query)
         self.assertIn('left join "zg".presentation_schedule schedule', query)
         self.assertIn('left join "zg".presentation_result outcome', query)
-        self.assertIn("css.scope = 'department_head'", query)
-        self.assertIn('e.account_id = css.member_account_id', query)
-        self.assertNotIn('e.course_id = css.course_id', query)
+        self.assertNotIn('current_staff_scope', query)
+        self.assertIn('from "zg".enrollment e', query)
+        self.assertNotIn('css.', query)
         self.assertIn("count(distinct (task.chapter_id, task.task_id))", query)
         self.assertIn("task.requirement = 'required'", query)
         self.assertIn("at time zone 'Asia/Shanghai'", query)
-        self.assertEqual(params, {'manager_id': 'manager-1'})
+        self.assertEqual(params, {})

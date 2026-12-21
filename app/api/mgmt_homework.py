@@ -110,7 +110,11 @@ def _item(row: ManagementHomeworkSourceRow) -> ManagementHomeworkItem | None:
         if row.submittedAt is None:
             return None
         raise unavailable()
-    submission_status = normalize_homework_status(submission_status) or submission_status
+    normalized_status = normalize_homework_status(submission_status)
+    if normalized_status is None:
+        # 全局部长名册包含早期隔离样本；未知旧状态不冒充当前申请，也不阻断真实申请。
+        return None
+    submission_status = normalized_status
     if row.submittedAt is None:
         raise unavailable()
 
