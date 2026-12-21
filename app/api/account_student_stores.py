@@ -43,10 +43,11 @@ class AccountStudentStore:
         rows = connection.execute(sa.text(f"""
             select c.course_id as id, c.name, c.level,
                    completion.completed,
-                   null::boolean as active,
-                   null::text as chapter,
-                   null::timestamptz as updated_at,
-                   null::text as status,
+                   case when completion.completed is true then false
+                        when completion.completed is false then true end as active,
+                   current_chapter.name as chapter,
+                   activity.updated_at,
+                   case when completion.completed is not null then '正常' end as status,
                    member.account_id as student_id,
                    coalesce((member.personal).name, '') as student_name
             from {schema}.current_tutors ct
@@ -56,6 +57,45 @@ class AccountStudentStore:
             join {schema}.account member on member.account_id = e.account_id
             join {schema}.course c on c.course_id = e.course_id
             {_ACCOUNT_COMPLETION}
+            left join lateral (
+                select max(progress.updated_at) as updated_at
+                from {schema}.task_progress progress
+                where progress.account_id = e.account_id and progress.course_id = e.course_id
+            ) activity on true
+            left join lateral (
+                select candidate.name
+                from {schema}.chapter candidate
+                where candidate.course_id = e.course_id
+                  and (exists (
+                      select 1 from {schema}.task item
+                      left join {schema}.task_progress progress
+                        on progress.account_id = e.account_id and progress.course_id = item.course_id
+                       and progress.chapter_id = item.chapter_id and progress.task_id = item.task_id
+                      where item.course_id = candidate.course_id and item.chapter_id = candidate.chapter_id
+                        and item.requirement = 'required' and progress.done is not true
+                  ) or exists (
+                      select 1 from {schema}.task_progress progress
+                      where progress.account_id = e.account_id and progress.course_id = candidate.course_id
+                        and progress.chapter_id = candidate.chapter_id
+                  ))
+                order by case when exists (
+                    select 1 from {schema}.task item
+                    left join {schema}.task_progress progress
+                      on progress.account_id = e.account_id and progress.course_id = item.course_id
+                     and progress.chapter_id = item.chapter_id and progress.task_id = item.task_id
+                    where item.course_id = candidate.course_id and item.chapter_id = candidate.chapter_id
+                      and item.requirement = 'required' and progress.done is not true
+                ) then 0 else 1 end,
+                  case when exists (
+                      select 1 from {schema}.task item
+                      left join {schema}.task_progress progress
+                        on progress.account_id = e.account_id and progress.course_id = item.course_id
+                       and progress.chapter_id = item.chapter_id and progress.task_id = item.task_id
+                      where item.course_id = candidate.course_id and item.chapter_id = candidate.chapter_id
+                        and item.requirement = 'required' and progress.done is not true
+                  ) then candidate.pos else -candidate.pos end
+                limit 1
+            ) current_chapter on true
             where ct.tutor_account_id = :tutor_id
               {student_filter}
             order by member.account_id, c.name, c.course_id
@@ -95,8 +135,8 @@ class AccountStudentStore:
         """), {'tutor_id': tutor, 'student_id': student, 'course_id': course}).mappings().all()
         return [ChapterCounts.model_validate(row) for row in rows]
 
-    def attention_counts(self, connection, tutor: str) -> tuple[int, int]:
-        """按当前负责范围统计待我审核、待我认定的学员去重人数。"""
+    def attention_counts(self, connection, tutor: str) -> tuple[int, int, int]:
+        """统计待我材料审核、待我现场评价、待我认定的学员去重人数。"""
         schema = _qualified_schema(connection)
         row = connection.execute(sa.text(f"""
             with pending_review as (
@@ -122,17 +162,47 @@ class AccountStudentStore:
                       where tutor.student_account_id = item.student_id
                         and tutor.tutor_account_id = :tutor_id
                   )
+            ), pending_evaluation as (
+                select item.student_account_id
+                from {schema}.submission item
+                where item.submitted_at is not null and item.student_account_id <> :tutor_id
+                  and item.status in ('scheduled', 'processing', '已排期')
+                  and exists (
+                      select 1 from {schema}.enrollment enrollment
+                      where enrollment.account_id = item.student_account_id and enrollment.course_id = item.course_id
+                        and enrollment.submission_id = item.submission_id
+                  )
+                  and exists (
+                      select 1 from {schema}.presentation_schedule plan
+                      where plan.submission_id = item.submission_id and plan.published
+                        and plan.presentation_ta_account_id = :tutor_id
+                  )
+                  and exists (
+                      select 1 from {schema}.material_review decision
+                      where decision.submission_id = item.submission_id and decision.result in ('pass', '通过')
+                  )
+                  and exists (
+                      select 1 from {schema}.member_homework work
+                      where work.account_id = item.student_account_id and work.course_id = item.course_id
+                        and work.assignment_id = item.assignment_id and work.submission_id = item.submission_id
+                        and work.publication in ('published', '已发布', 'draft', '草稿')
+                  )
+                  and not exists (
+                      select 1 from {schema}.presentation_result result where result.submission_id = item.submission_id
+                  )
             )
             select (select count(distinct student_account_id) from pending_review) as pending_review,
+                   (select count(distinct student_account_id) from pending_evaluation) as pending_evaluation,
                    (select count(*) from pending_recognition) as pending_recognition
         """), {'tutor_id': tutor, 'review_statuses': list(homework_status_values('review'))}).mappings().one()
         try:
-            review, recognition = int(row['pending_review']), int(row['pending_recognition'])
+            review, evaluation, recognition = (int(row['pending_review']), int(row['pending_evaluation']),
+                                               int(row['pending_recognition']))
         except (TypeError, ValueError):
             raise _unavailable() from None
-        if review < 0 or recognition < 0:
+        if review < 0 or evaluation < 0 or recognition < 0:
             raise _unavailable()
-        return review, recognition
+        return review, evaluation, recognition
 
 
 class AccountManagementStudentStore:

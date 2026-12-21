@@ -5358,6 +5358,11 @@
             "title": "Items",
             "type": "array"
           },
+          "pendingEvaluationCount": {
+            "minimum": 0.0,
+            "title": "Pendingevaluationcount",
+            "type": "integer"
+          },
           "pendingRecognitionCount": {
             "minimum": 0.0,
             "title": "Pendingrecognitioncount",
@@ -5410,6 +5415,7 @@
           "source",
           "studentCount",
           "pendingReviewCount",
+          "pendingEvaluationCount",
           "pendingRecognitionCount",
           "unknownCount",
           "items",

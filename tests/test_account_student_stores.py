@@ -20,23 +20,26 @@ class AccountStudentStoreTests(unittest.TestCase):
         query, params = self.connection.execute.call_args.args
         return str(query), params
 
-    def test_tutor_assignments_bind_actor_and_leave_unknown_fields_empty(self):
+    def test_tutor_assignments_read_learning_state_for_active_scope(self):
         self.set_rows([{
             'id': 'course-1', 'name': '基础课程', 'level': 'basic', 'completed': False,
-            'active': None, 'chapter': None, 'updated_at': None, 'status': None,
+            'active': True, 'chapter': '第 3 章 分支与循环', 'updated_at': '2026-12-20T01:26:46+08:00', 'status': '正常',
             'student_id': 'student-1', 'student_name': '样本学员',
         }])
 
         rows = AccountStudentStore().assignments(self.connection, 'tutor-1', None)
 
         self.assertEqual(len(rows), 1)
-        self.assertIsNone(rows[0].active)
-        self.assertIsNone(rows[0].chapter)
-        self.assertIsNone(rows[0].updated_at)
-        self.assertIsNone(rows[0].status)
+        self.assertTrue(rows[0].active)
+        self.assertEqual(rows[0].chapter, '第 3 章 分支与循环')
+        self.assertEqual(rows[0].updated_at.isoformat(), '2026-12-20T01:26:46+08:00')
+        self.assertEqual(rows[0].status, '正常')
         query, params = self.query_and_params()
         self.assertIn('current_tutors', query)
         self.assertIn('e.course_id = ct.course_id', query)
+        self.assertIn('current_chapter.name as chapter', query)
+        self.assertIn('max(progress.updated_at)', query)
+        self.assertIn("case when completion.completed is not null then '正常' end as status", query)
         self.assertEqual(params, {'tutor_id': 'tutor-1'})
 
         AccountStudentStore().assignments(self.connection, 'tutor-1', 'student-2')
@@ -65,23 +68,26 @@ class AccountStudentStoreTests(unittest.TestCase):
     def test_tutor_attention_counts_are_distinct_people_in_current_scope(self):
         """待审核按负责关系去重，待我认定只计待初审的真实认定申请。"""
         self.connection.execute.return_value.mappings.return_value.one.return_value = {
-            'pending_review': 2, 'pending_recognition': 1,
+            'pending_review': 2, 'pending_evaluation': 1, 'pending_recognition': 1,
         }
-        self.assertEqual(AccountStudentStore().attention_counts(self.connection, 'tutor-1'), (2, 1))
+        self.assertEqual(AccountStudentStore().attention_counts(self.connection, 'tutor-1'), (2, 1, 1))
         query, params = self.query_and_params()
         self.assertIn('current_tutors', query)
         self.assertIn('count(distinct student_account_id)', query)
         self.assertIn('select distinct item.student_id', query)
         self.assertIn("item.status = 'submitted' and item.minister_at is null", query)
         self.assertIn('item.student_account_id <> :tutor_id', query)
+        self.assertIn('pending_evaluation', query)
+        self.assertIn('plan.presentation_ta_account_id = :tutor_id', query)
         self.assertEqual(params['tutor_id'], 'tutor-1')
         self.assertIn('review', params['review_statuses'])
 
     def test_tutor_attention_counts_reject_negative_results(self):
         """异常计数不冒充为零或有效人数。"""
-        for row in ({'pending_review': -1, 'pending_recognition': 0},
-                    {'pending_review': 0, 'pending_recognition': -1},
-                    {'pending_review': None, 'pending_recognition': 0}):
+        for row in ({'pending_review': -1, 'pending_evaluation': 0, 'pending_recognition': 0},
+                    {'pending_review': 0, 'pending_evaluation': -1, 'pending_recognition': 0},
+                    {'pending_review': 0, 'pending_evaluation': 0, 'pending_recognition': -1},
+                    {'pending_review': None, 'pending_evaluation': 0, 'pending_recognition': 0}):
             with self.subTest(row=row):
                 self.connection.execute.return_value.mappings.return_value.one.return_value = row
                 with self.assertRaises(Exception) as error:

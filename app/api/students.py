@@ -115,6 +115,7 @@ class TutorAttention(TutorScope):
     source: Literal['database', 'virtual']
     studentCount: int = Field(ge=0)
     pendingReviewCount: int = Field(ge=0)
+    pendingEvaluationCount: int = Field(ge=0)
     pendingRecognitionCount: int = Field(ge=0)
     unknownCount: int = Field(ge=0)
     items: list[AttentionStudent]
@@ -343,10 +344,10 @@ def read_attention(request: Request, courseId: CourseFilter = None, user: Identi
         roster = _list(store.assignments(connection, user.id, None), user.id, courseId)
         average = None
         assignments = []
-        pending_review, pending_recognition = 0, 0
+        pending_review, pending_evaluation, pending_recognition = 0, 0, 0
         counter = getattr(type(store), 'attention_counts', None)
         if source == 'database' and callable(counter):
-            pending_review, pending_recognition = store.attention_counts(connection, user.id)
+            pending_review, pending_evaluation, pending_recognition = store.attention_counts(connection, user.id)
         if courseId and any(course.id == courseId for course in roster.courses) and roster.items:
             student_ids = [student.id for student in roster.items]
             average = _average_course_progress(connection, courseId, student_ids)
@@ -357,7 +358,8 @@ def read_attention(request: Request, courseId: CourseFilter = None, user: Identi
     ]
     return TutorAttention(
         tutorId=user.id, courseId=courseId, courses=roster.courses, source=source, studentCount=roster.total,
-        pendingReviewCount=pending_review, pendingRecognitionCount=pending_recognition,
+        pendingReviewCount=pending_review, pendingEvaluationCount=pending_evaluation,
+        pendingRecognitionCount=pending_recognition,
         unknownCount=sum(row.status is None for row in roster.items), total=len(items), items=items,
         averageProgressPercent=average, publishedAssignments=assignments,
     )
