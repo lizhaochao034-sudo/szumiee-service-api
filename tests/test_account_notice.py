@@ -21,6 +21,8 @@ class AccountNoticeWriterTests(unittest.TestCase):
         )
 
         self.assertTrue(message_id)
+        self.assertTrue(message_id.startswith('msg_'))
+        self.assertEqual(len(message_id), 36)
         self.assertEqual(connection.execute.call_count, 2)
         message_sql, message_params = connection.execute.call_args_list[0].args
         receipt_sql, receipt_params = connection.execute.call_args_list[1].args

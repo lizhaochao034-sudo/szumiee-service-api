@@ -25,7 +25,8 @@ class AccountNoticeWriter:
         Returns:
             新消息标识，供调用方关联回读或测试核对。
         """
-        message_id = str(uuid4())
+        # 真实业务库的 message_id_check 要求站内消息主键以 msg_ 开头。
+        message_id = f'msg_{uuid4().hex}'
         sent_at = Decimal(time_ns() // 1_000_000) / Decimal(1000)
         connection.execute(sa.text(f"""
             insert into {BUSINESS_SCHEMA}.message (id, title, content, sender_id, sent_at)
