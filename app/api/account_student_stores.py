@@ -166,7 +166,6 @@ class AccountStudentStore:
               and not exists (select 1 from {schema}.presentation_result result
                               where result.submission_id = item.submission_id)
             order by date, plan.scheduled_at, item.submission_id
-            limit 3
         """), {'tutor': tutor, 'students': students, 'course': course}).mappings().all()
         return [WorkbenchReportRow.model_validate(dict(row, status='scheduled')) for row in rows]
 

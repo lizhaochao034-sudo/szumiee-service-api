@@ -183,10 +183,24 @@ class StudentTests(unittest.TestCase):
 
     def test_completed_and_unknown_are_different(self):
         page = read_students(self.request, 'one', user=self.tutor)
-        self.assertEqual(page.items[1].phase, '—')
-        self.assertEqual(page.items[1].chapter, '—')
+        self.assertEqual((page.items[1].phase, page.items[1].studying, page.items[1].chapter),
+                         ('初阶', '课一', '第一章'))
         self.store.assignments.return_value = [self.first.model_copy(update={'completed': None})]
         self.assertEqual(read_students(self.request, user=self.tutor).items[0].phase, '待核对')
+
+    def test_active_courses_are_prioritized_over_completed_learning_history(self):
+        """升入下一阶段后在学课程优先；只有没有在学课程时才展示已完成课程。"""
+        rows = [self.first, self.second,
+                self.first.model_copy(update={'id': 'done', 'name': '已学完', 'level': 'basic',
+                                              'completed': True, 'active': False})]
+        self.store.assignments.return_value = rows
+        page = read_students(self.request, user=self.tutor)
+        self.assertEqual((page.items[0].phase, page.items[0].studying, page.items[0].chapter),
+                         ('初阶、中阶', '课一、课二', '课一 · 第一章、课二 · 第二章'))
+        self.store.assignments.return_value = [rows[2]]
+        onlyCompleted = read_students(self.request, user=self.tutor).items[0]
+        self.assertEqual((onlyCompleted.phase, onlyCompleted.studying, onlyCompleted.chapter),
+                         ('初阶', '已学完', '第一章'))
 
     def test_detail_uses_only_matching_pair_and_required_chapters(self):
         self.store.chapters.return_value = [

@@ -209,14 +209,16 @@ def _student(rows: list[AssignmentRow]) -> StudentRow:
     ):
         raise _unavailable()
     active = [row for row in rows if row.state == '在学']
-    phases = dict.fromkeys(LEVEL_NAMES.get(LEVEL_ALIASES.get(row.level), '待核对') for row in active)
-    chapters = [f'{row.name} · {row.chapter or "—"}' if len(active) > 1 else row.chapter or '—' for row in active]
+    # 没有在学课程时保留刚完成课程的学习位置，避免课程完成的瞬间整行学习情况消失。
+    current = active or [row for row in rows if row.state == '已完成']
+    phases = dict.fromkeys(LEVEL_NAMES.get(LEVEL_ALIASES.get(row.level), '待核对') for row in current)
+    chapters = [f'{row.name} · {row.chapter or "—"}' if len(current) > 1 else row.chapter or '—' for row in current]
     empty = '待核对' if any(row.state == '待核对' for row in rows) else '—'
     return StudentRow(
         id=first.student_id,
         name=first.student_name,
         phase='、'.join(phases) or empty,
-        studying='、'.join(row.name for row in active) or empty,
+        studying='、'.join(row.name for row in current) or empty,
         chapter='、'.join(chapters) or '—',
         updatedAt=max((row.updated_at for row in rows if row.updated_at), default=None),
         status=first.status,
