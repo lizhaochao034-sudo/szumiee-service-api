@@ -1,8 +1,8 @@
 """按当前部长职责发布汇报安排、保存首次回执、改期和指派一名评审。"""
 
 from contextlib import contextmanager
-from datetime import date as CalendarDate
-from typing import Annotated
+from datetime import date as CalendarDate, time as ClockTime
+from typing import Annotated, Literal
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -41,6 +41,7 @@ class PublishRequest(BaseModel):
     assignmentId: Identifier
     submissionIds: list[Identifier] = Field(min_length=1)
     date: ReportDay
+    period: Literal['上午', '下午'] | None = None
     batchName: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
     assistantId: Identifier | None = None
     idempotencyKey: Identifier
@@ -80,6 +81,7 @@ class BatchSummary(BaseModel):
     id: str
     name: str
     date: CalendarDate
+    period: Literal['上午', '下午'] | None = None
     studentCount: int
     assistant: BatchAssistant | None
 
@@ -156,6 +158,7 @@ def _batch_rows(connection, batch_id):
     lock_report_batch(connection, batch_id)
     rows = connection.execute(sa.text(f"""
         select plan.batch, (plan.scheduled_at at time zone 'Asia/Shanghai')::date as day,
+               (plan.scheduled_at at time zone 'Asia/Shanghai')::time as day_time,
                plan.presentation_ta_account_id as reviewer, item.student_account_id as student,
                item.assignment_id, item.status, work.name as title
         from {SCHEMA}.presentation_schedule plan join {SCHEMA}.submission item using (submission_id)
@@ -164,11 +167,19 @@ def _batch_rows(connection, batch_id):
     """), {'batch': batch_id}).mappings().all()
     if not rows:
         raise HTTPException(404, '未找到已发布的批次')
-    if len({(row.batch, row.day, row.assignment_id, row.reviewer) for row in rows}) != 1:
+    if len({(row.batch, row.day, getattr(row, 'day_time', None), row.assignment_id, row.reviewer)
+            for row in rows}) != 1:
         raise HTTPException(409, '批次安排不一致，请先核对')
     if any(normalize_homework_status(row.status) != 'scheduled' for row in rows):
         raise HTTPException(409, '批次已开始办理或已经结束')
     return rows
+
+
+def _report_period(value: ClockTime | None) -> Literal['上午', '下午'] | None:
+    """旧安排以零点表示尚未约定时段；其余按当日中午划分上午和下午。"""
+    if value is None or value.hour == 0 and value.minute == 0 and value.second == 0:
+        return None
+    return '上午' if value.hour < 12 else '下午'
 
 
 def _candidates(connection, body):
@@ -229,6 +240,7 @@ def publish_batch(body: PublishRequest, request: Request, user: Identity = Depen
             batch_id = saved['id'] if saved else str(uuid4())
         existing = _batch_rows(connection, batch_id) if matches else []
         reviewer = body.assistantId
+        period = body.period
         if existing:
             first = existing[0]
             if first.assignment_id != body.assignmentId or first.day != body.date:
@@ -236,6 +248,20 @@ def publish_batch(body: PublishRequest, request: Request, user: Identity = Depen
             if reviewer is not None and reviewer != first.reviewer:
                 raise HTTPException(409, '请在已有安排中单独调整评审')
             reviewer = first.reviewer
+            stored_period = _report_period(getattr(first, 'day_time', None))
+            if stored_period is not None and period is not None and stored_period != period:
+                raise HTTPException(409, '已有批次的上下午与本次选择不同，请核对')
+            if stored_period is None and period is not None:
+                # 旧批次未约定时段，部长首次补选时统一整个批次的时段。
+                changed_slot = connection.execute(sa.text(f"""
+                    update {SCHEMA}.presentation_schedule
+                    set scheduled_at = (cast(:day as timestamp) + make_interval(mins => :minutes))
+                                       at time zone 'Asia/Shanghai'
+                    where batch_id = :batch and published
+                """), {'batch': batch_id, 'day': body.date, 'minutes': 8 * 60 if period == '上午' else 14 * 60})
+                if changed_slot.rowcount != len(existing):
+                    raise HTTPException(409, '批次成员已变化，请刷新安排')
+            period = stored_period or period
         rows = _candidates(connection, body)
         attendees = {row.student for row in existing}
         if attendees.intersection(row.student for row in rows):
@@ -246,10 +272,12 @@ def publish_batch(body: PublishRequest, request: Request, user: Identity = Depen
             insert into {SCHEMA}.presentation_schedule
                 (submission_id, batch_id, batch, scheduled_at, published, published_at, published_by,
                  presentation_ta_account_id)
-            values (:id, :batch_id, :name, cast(:day as timestamp) at time zone 'Asia/Shanghai', true,
+            values (:id, :batch_id, :name, (cast(:day as timestamp) + make_interval(mins => :minutes))
+                                              at time zone 'Asia/Shanghai', true,
                     clock_timestamp(), :manager, :assistant)
         """), [dict(id=row.id, batch_id=batch_id, name=body.batchName, day=body.date,
-                   manager=user.id, assistant=reviewer) for row in rows])
+                    minutes=(8 * 60 if period == '上午' else 14 * 60) if period else 0,
+                    manager=user.id, assistant=reviewer) for row in rows])
         changed = connection.execute(sa.text(f"""
             update {SCHEMA}.submission set status = case status
                     when 'approved' then 'scheduled' when 'minister_approved' then 'processing' end
@@ -258,10 +286,11 @@ def publish_batch(body: PublishRequest, request: Request, user: Identity = Depen
         if changed.rowcount != len(rows):
             raise HTTPException(409, '名单发生变化，请重新核对')
         for row in rows:
-            text = f'{row.title} · {body.batchName} · {body.date}。具体上下午以群内通知为准，名单由培训部确认。'
+            dayText = f'{body.date} {period}' if period else body.date
+            text = f'{row.title} · {body.batchName} · {dayText}。具体上下午以群内通知为准，名单由培训部确认。'
             notify(connection, user.id, row.student, '汇报安排已发布', text)
         batch = BatchSummary(id=batch_id, name=body.batchName, date=body.date,
-                             studentCount=len(attendees), assistant=assistant)
+                             period=period, studentCount=len(attendees), assistant=assistant)
         result = PublishReceipt(batch=batch, notifiedCount=len(rows))
         receipts.save(connection, user.id, body.idempotencyKey, payload, result.model_dump(mode='json'))
         return result
@@ -277,14 +306,18 @@ def reschedule_batch(
         first = rows[0]
         attendees = {row.student for row in rows}
         assistant = _assistant(connection, first.reviewer, attendees)
-        batch = BatchSummary(id=id, name=first.batch, date=body.date, studentCount=len(attendees), assistant=assistant)
+        period = _report_period(getattr(first, 'day_time', None))
+        batch = BatchSummary(id=id, name=first.batch, date=body.date, period=period,
+                             studentCount=len(attendees), assistant=assistant)
         if first.day == body.date:
             return AssignmentReceipt(batch=batch, notifiedCount=0)
         if first.day != body.expectedDate or len(attendees) != body.expectedStudentCount:
             raise HTTPException(409, '日期或人数已变更，请刷新安排后核对')
         changed = connection.execute(sa.text(f"""
             update {SCHEMA}.presentation_schedule
-            set scheduled_at = cast(:day as timestamp) at time zone 'Asia/Shanghai'
+            set scheduled_at = (cast(:day as timestamp)
+                + ((scheduled_at at time zone 'Asia/Shanghai')::time - time '00:00'))
+                at time zone 'Asia/Shanghai'
             where batch_id = :batch and published
         """), dict(day=body.date, batch=id))
         if changed.rowcount != len(rows):
@@ -303,7 +336,9 @@ def assign_assistant(id: str, body: AssignRequest, request: Request, user: Ident
         first = rows[0]
         attendees = {row.student for row in rows}
         assistant = _assistant(connection, body.assistantId, attendees)
-        batch = BatchSummary(id=id, name=first.batch, date=first.day, studentCount=len(attendees), assistant=assistant)
+        period = _report_period(getattr(first, 'day_time', None))
+        batch = BatchSummary(id=id, name=first.batch, date=first.day, period=period,
+                             studentCount=len(attendees), assistant=assistant)
         if first.reviewer == body.assistantId:
             return AssignmentReceipt(batch=batch, notifiedCount=0)
         if first.reviewer != body.expectedAssistantId:

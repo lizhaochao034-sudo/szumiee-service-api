@@ -68,6 +68,36 @@ class ConfirmedScore(BaseModel):
         return format(value, 'f')
 
 
+class PresentationEvaluation(BaseModel):
+    """无评分细则的现场汇报：由到场评审填写评价并判断是否通过。"""
+
+    model_config = ConfigDict(extra='forbid')
+    reviewerId: str = Field(pattern=r'\S')
+    result: Literal['pass', 'reject']
+    comment: str | None = Field(default=None, max_length=1000)
+
+    @field_validator('comment')
+    @classmethod
+    def clean_comment(cls, value: str | None) -> str | None:
+        """保留评价正文，纯空白不作为不通过原因。"""
+        return (value or '').strip() or None
+
+    @model_validator(mode='after')
+    def require_reason(self):
+        """通过时评价选填；不通过时留给学员明确原因。"""
+        if self.result == 'reject' and not self.comment:
+            raise ValueError('请在汇报评价中说明不通过的原因。')
+        return self
+
+
+class ConfirmedPresentation(BaseModel):
+    """汇报评价保存后的结论回执，不包含未配置的分数。"""
+
+    submissionId: str
+    status: Literal['passed', 'rejected']
+    notified: bool
+
+
 def _lock_target(connection, reviewer: str, submission: str):
     """先按改派和发布的顺序获取批次及学员锁，再重新读取指派和申请。"""
     params = dict(reviewer=reviewer, submission=submission)
@@ -185,6 +215,44 @@ def confirm_score(connection, reviewer: str, submission: str, body: ScoreConfirm
         return ConfirmedScore(submissionId=submission, status=status, total=total, maxTotal=maximum, notified=True)
 
 
+def confirm_presentation(connection, reviewer: str, submission: str, body: PresentationEvaluation,
+                         notify) -> ConfirmedPresentation:
+    """没有评分细则时只保存汇报评价与结论；配置了细则的作业仍走逐项评分。"""
+    if body.reviewerId != reviewer:
+        raise HTTPException(403, '登录账号已变化，请重新进入队列')
+    if notify is None:
+        raise HTTPException(503, '站内通知暂不可用，汇报评价未保存')
+    with connection.begin_nested():
+        target = _lock_target(connection, reviewer, submission)
+        configured = connection.scalar(sa.text(f"""
+            select exists (select 1 from {SCHEMA}.grading_criterion where assignment_id = :assignment)
+        """), {'assignment': target['assignment_id']})
+        if configured:
+            raise HTTPException(409, '该作业已配置评分细则，请按评分细则评价')
+        completed = connection.scalar(sa.text(f"""
+            insert into {SCHEMA}.presentation_result
+                (submission_id, reviewer_account_id, result, comment, completed_at)
+            values (:submission, :reviewer, :result, :comment, clock_timestamp())
+            on conflict (submission_id) do nothing returning completed_at
+        """), dict(submission=submission, reviewer=reviewer,
+                   result=homework_result(target['status'], body.result == 'pass'), comment=body.comment))
+        if completed is None:
+            raise HTTPException(409, '该申请已评价')
+        passed = body.result == 'pass'
+        status = 'passed' if passed else 'rejected'
+        changed = connection.execute(sa.text(f"""
+            update {SCHEMA}.submission set status = :status, passed_at = :passed_at
+            where submission_id = :submission and status = :current_status
+        """), dict(submission=submission, status=homework_transition(target['status'], status),
+                   passed_at=completed if passed else None, current_status=target['status']))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '申请已变化，请刷新队列')
+        title = '现场汇报已通过' if passed else '现场汇报未通过'
+        content = f"{target['name']}：{title}" + (f'。汇报评价：{body.comment}' if body.comment else '')
+        notify(connection, reviewer, target['student'], title, content)
+        return ConfirmedPresentation(submissionId=submission, status=status, notified=True)
+
+
 @router.post('/{id}/score', operation_id='scoreHomework')
 def score_homework(id: str, body: ScoreConfirmation, request: Request, user: Identity = Depends(me)) -> ConfirmedScore:
     """确认前核对登录身份与当场指派，只有事务提交成功才返回评分回执。"""
@@ -192,3 +260,13 @@ def score_homework(id: str, body: ScoreConfirmation, request: Request, user: Ide
     with _transaction(request, user, body.reviewerId) as connection:
         return confirm_score(connection, user.id, id, body, getattr(request.app.state, 'score_notice', None),
                              getattr(request.app.state, 'score_steps', None))
+
+
+@router.post('/{id}/evaluation', operation_id='evaluatePresentation', status_code=201)
+def evaluate_presentation(id: str, body: PresentationEvaluation, request: Request,
+                          user: Identity = Depends(me)) -> ConfirmedPresentation:
+    """确认无评分细则作业的汇报评价，结论与站内通知在同一事务保存。"""
+    check_origin(request)
+    with _transaction(request, user, body.reviewerId) as connection:
+        return confirm_presentation(connection, user.id, id, body,
+                                    getattr(request.app.state, 'score_notice', None))

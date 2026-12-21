@@ -58,6 +58,7 @@ class PublishedBatch(BaseModel):
     courseName: str
     assignmentName: str
     date: CalendarDate
+    period: Literal['上午', '下午'] | None = None
     studentCount: int
     assistant: BatchAssistant | None
     createdAt: datetime | None
@@ -160,24 +161,27 @@ def published_batches(request: Request, user: Identity = Depends(me), courseId: 
             select nullif(trim(schedule.batch_id), '') as id, schedule.batch as name, item.submission_id,
                    item.student_account_id, item.course_id, item.assignment_id, schedule.published_at,
                    (schedule.scheduled_at at time zone 'Asia/Shanghai')::date as day,
+                   case when (schedule.scheduled_at at time zone 'Asia/Shanghai')::time = time '00:00' then null
+                        when (schedule.scheduled_at at time zone 'Asia/Shanghai')::time < time '12:00' then '上午'
+                        else '下午' end as period,
                    schedule.presentation_ta_account_id as reviewer
             from {SCHEMA}.presentation_schedule schedule join {SCHEMA}.submission item using (submission_id)
             where schedule.published is true and item.course_id = coalesce(cast(:course as text), item.course_id)
               and item.assignment_id = coalesce(cast(:work as text), item.assignment_id)
         ), grouped as (
-            select id, name, course_id, assignment_id, day, reviewer,
+            select id, name, course_id, assignment_id, day, period, reviewer,
                    case when id is null then submission_id end as separate,
                    count(distinct student_account_id) as students, min(published_at) as created
             from published
             where day >= coalesce(cast(:start as date), day) and day <= coalesce(cast(:end as date), day)
-            group by id, name, course_id, assignment_id, day, reviewer, separate
+            group by id, name, course_id, assignment_id, day, period, reviewer, separate
         ), portion as (
             select *, row_number() over (order by day desc, course_id, assignment_id, name, id, reviewer, separate) as pos
             from grouped order by pos limit :size offset :offset
         ), details as (
             select portion.id, portion.name, portion.course_id as "courseId", course.name as "courseName",
                    portion.assignment_id as "assignmentId",
-                   work.name as "assignmentName", day as date, students as "studentCount", created as "createdAt",
+                   work.name as "assignmentName", day as date, period, students as "studentCount", created as "createdAt",
                    case when reviewer is not null then jsonb_build_object('id', reviewer, 'name', (assistant.personal).name)
                    end as assistant, pos
             from portion left join {SCHEMA}.course course using (course_id)

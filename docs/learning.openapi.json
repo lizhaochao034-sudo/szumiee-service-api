@@ -344,6 +344,21 @@
             "title": "Name",
             "type": "string"
           },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
           "studentCount": {
             "title": "Studentcount",
             "type": "integer"
@@ -727,6 +742,34 @@
           "changedCourseIds"
         ],
         "title": "ConfirmLevel",
+        "type": "object"
+      },
+      "ConfirmedPresentation": {
+        "description": "汇报评价保存后的结论回执，不包含未配置的分数。",
+        "properties": {
+          "notified": {
+            "title": "Notified",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submissionId": {
+            "title": "Submissionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "status",
+          "notified"
+        ],
+        "title": "ConfirmedPresentation",
         "type": "object"
       },
       "ConfirmedScore": {
@@ -3644,6 +3687,43 @@
         "title": "PlanItem",
         "type": "object"
       },
+      "PresentationEvaluation": {
+        "additionalProperties": false,
+        "description": "无评分细则的现场汇报：由到场评审填写评价并判断是否通过。",
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "result": {
+            "enum": [
+              "pass",
+              "reject"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "reviewerId": {
+            "pattern": "\\S",
+            "title": "Reviewerid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reviewerId",
+          "result"
+        ],
+        "title": "PresentationEvaluation",
+        "type": "object"
+      },
       "Progress": {
         "properties": {
           "draftScope": {
@@ -3766,6 +3846,21 @@
             "title": "Managerid",
             "type": "string"
           },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
           "submissionIds": {
             "items": {
               "minLength": 1,
@@ -3873,6 +3968,21 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
           },
           "studentCount": {
             "title": "Studentcount",
@@ -11292,6 +11402,99 @@
           }
         },
         "summary": "Read Detail",
+        "tags": [
+          "homework-review"
+        ]
+      }
+    },
+    "/api/v1/ta/homework-submissions/{id}/evaluation": {
+      "post": {
+        "description": "确认无评分细则作业的汇报评价，结论与站内通知在同一事务保存。",
+        "operationId": "evaluatePresentation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentationEvaluation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmedPresentation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressError"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Evaluate Presentation",
         "tags": [
           "homework-review"
         ]

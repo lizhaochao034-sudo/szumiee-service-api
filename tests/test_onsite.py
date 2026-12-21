@@ -5,7 +5,7 @@ from unittest import TestCase
 
 from pydantic import ValidationError
 
-from app.api.onsite import ConfirmedScore, ScoreConfirmation
+from app.api.onsite import ConfirmedScore, ConfirmedPresentation, PresentationEvaluation, ScoreConfirmation
 from scripts.export_openapi import export_schema
 
 
@@ -51,3 +51,25 @@ class ConfirmationTests(TestCase):
             with self.subTest(values=values), self.assertRaises(ValidationError):
                 ScoreConfirmation(**rejected, **values)
         self.assertEqual(ScoreConfirmation(**rejected, comment='  补演示  ').comment, '补演示')
+
+
+class PresentationEvaluationTests(TestCase):
+    """无评分细则时只收汇报评价和通过结论，不允许代填评审或夹带分数。"""
+
+    def test_pass_comment_is_optional_and_trimmed(self):
+        self.assertIsNone(PresentationEvaluation(reviewerId='ta', result='pass').comment)
+        self.assertEqual(PresentationEvaluation(reviewerId='ta', result='pass', comment='  重点清楚  ').comment,
+                         '重点清楚')
+        receipt = ConfirmedPresentation(submissionId='sample', status='passed', notified=True)
+        self.assertEqual(receipt.model_dump(), {'submissionId': 'sample', 'status': 'passed', 'notified': True})
+
+    def test_reject_needs_comment_and_unknown_fields_are_forbidden(self):
+        for body in [dict(reviewerId='ta', result='reject'), dict(reviewerId='ta', result='reject', comment='  '),
+                     dict(reviewerId='ta', result='pending'), dict(reviewerId='ta', result='pass', score='100'),
+                     dict(reviewerId='ta', result='pass', comment='评' * 1001)]:
+            with self.subTest(body=body), self.assertRaises(ValidationError):
+                PresentationEvaluation(**body)
+        self.assertEqual(PresentationEvaluation(reviewerId='ta', result='reject', comment=' 缺演示 ').comment, '缺演示')
+
+    def test_evaluation_route_is_in_exported_contract(self):
+        self.assertIn('/api/v1/ta/homework-submissions/{id}/evaluation', export_schema())

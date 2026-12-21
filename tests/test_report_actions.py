@@ -1,6 +1,7 @@
 """验证批次发布输入、经办人和未接入正式通知时的行为。"""
 
 from types import SimpleNamespace
+from datetime import time
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
@@ -28,6 +29,17 @@ class ReportActionTests(TestCase):
                        dict(batchName='字' * 41), dict(idempotencyKey='  '), dict(status='scheduled')):
             with self.subTest(change=change), self.assertRaises(ValidationError):
                 actions.PublishRequest(**{**self.sample, **change})
+
+    def test_report_period_is_explicit_and_legacy_midnight_is_unspecified(self):
+        self.assertIsNone(actions.PublishRequest(**self.sample).period)
+        self.assertEqual(actions.PublishRequest(**self.sample, period='上午').period, '上午')
+        self.assertEqual(actions.PublishRequest(**self.sample, period='下午').period, '下午')
+        for value in ['', '晚上', True, 1]:
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                actions.PublishRequest(**{**self.sample, 'period': value})
+        self.assertIsNone(actions._report_period(time(0, 0)))
+        self.assertEqual(actions._report_period(time(8, 0)), '上午')
+        self.assertEqual(actions._report_period(time(14, 0)), '下午')
 
     def test_explicit_unassigned_state(self):
         """首次指派必须明确旧评审为空，不能用缺字段覆盖已有指派。"""
