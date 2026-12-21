@@ -1,7 +1,7 @@
 """查询和更新当前学员的学习进度。
 
-zg.account 的个人课程记录决定课程完成情况。zg.enrollment 决定目录可见范围，zg.task_progress 记录任务完成状态，
-zg.chapter_revision 为写入时的版本校验提供依据。
+zg.account 的个人课程记录决定课程完成情况；账号记录由数据库根据必做任务和适用的现场汇报事实派生。
+zg.enrollment_data 决定目录可见范围，zg.task_progress 记录任务完成状态，zg.chapter_revision 为写入时的版本校验提供依据。
 
 进度只统计必做任务。整章补勾仅更新必做，清空包含选做，兼容字段 completed 表示全部勾选。
 """

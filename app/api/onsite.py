@@ -160,7 +160,7 @@ def _save_dimensions(connection, submission, assignment, criteria, dimensions):
 
 def confirm_score(connection, reviewer: str, submission: str, body: ScoreConfirmation,
                   notify, read_steps) -> ConfirmedScore:
-    """在同一事务内复核并确认一份现场成绩，不修改学员账号的课程完成结论。
+    """在同一事务内复核并确认一份现场成绩，并触发数据库同步适用的课程完成结论。
 
     Args:
         connection: 调用方开启的事务连接，外层负责最终提交或回滚。
