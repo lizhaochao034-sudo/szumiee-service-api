@@ -205,6 +205,8 @@ class ManagementMatrixAssignment(BaseModel):
     courseName: str = Field(pattern=r'\S')
     phase: Phase | None
     state: CourseState
+    status: Literal['正常', '待核对'] = '待核对'
+    duties: list[str] = Field(default_factory=list)
 
 
 class ManagementMatrixCourse(BaseModel):
@@ -227,6 +229,8 @@ class ManagementMatrixStudent(BaseModel):
 
     studentId: str = Field(pattern=r'\S')
     name: str = Field(pattern=r'\S')
+    status: Literal['正常', '待核对']
+    duties: list[str]
     cells: list[ManagementMatrixCell]
 
 
@@ -304,6 +308,8 @@ def _matrix(rows: list[ManagementMatrixAssignment], phase: Phase | None) -> Mana
     course_by_id: dict[str, ManagementMatrixCourse] = {}
     student_rows: dict[str, list[ManagementMatrixAssignment]] = defaultdict(list)
     student_names: dict[str, str] = {}
+    student_status: dict[str, Literal['正常', '待核对']] = {}
+    student_duties: dict[str, list[str]] = {}
     seen_assignments: set[tuple[str, str]] = set()
 
     for row in rows:
@@ -318,6 +324,12 @@ def _matrix(rows: list[ManagementMatrixAssignment], phase: Phase | None) -> Mana
         course_by_id[row.courseId] = course
         previous_name = student_names.setdefault(row.studentId, row.studentName)
         if previous_name != row.studentName:
+            raise unavailable()
+        previous_status = student_status.setdefault(row.studentId, row.status)
+        if previous_status != row.status:
+            raise unavailable()
+        previous_duties = student_duties.setdefault(row.studentId, list(row.duties))
+        if previous_duties != row.duties:
             raise unavailable()
         if phase is None or row.phase == phase:
             student_rows[row.studentId].append(row)
@@ -340,6 +352,7 @@ def _matrix(rows: list[ManagementMatrixAssignment], phase: Phase | None) -> Mana
             if row.courseId in course_ids]
         students.append(ManagementMatrixStudent(
             studentId=student_id, name=student_names[student_id], cells=cells,
+            status=student_status[student_id], duties=student_duties[student_id],
         ))
     return ManagementStudentMatrix(phase=phase, courses=courses, students=students)
 

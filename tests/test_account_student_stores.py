@@ -94,24 +94,33 @@ class AccountStudentStoreTests(unittest.TestCase):
                     AccountStudentStore().attention_counts(self.connection, 'tutor-1')
                 self.assertEqual(getattr(error.exception, 'status_code', None), 503)
 
-    def test_management_range_binds_manager_and_maps_only_explicit_completion(self):
+    def test_management_range_reads_realtime_activity_and_explicit_completion(self):
         self.set_rows([
             {'student_id': 'a', 'student_name': '甲', 'course_id': 'c1',
-             'course_name': '初阶课程', 'level': '初阶', 'completed': True},
+             'course_name': '初阶课程', 'level': '初阶', 'completed': True,
+             'has_activity': False, 'duties': ['学员']},
             {'student_id': 'b', 'student_name': '乙', 'course_id': 'c1',
-             'course_name': '初阶课程', 'level': 'basic', 'completed': False},
+             'course_name': '初阶课程', 'level': 'basic', 'completed': False,
+             'has_activity': False, 'duties': ['学员']},
+            {'student_id': 'b2', 'student_name': '习', 'course_id': 'c1',
+             'course_name': '初阶课程', 'level': 'basic', 'completed': False,
+             'has_activity': True, 'duties': ['学员']},
             {'student_id': 'c', 'student_name': '丙', 'course_id': 'other',
-             'course_name': '未映射课程', 'level': 'unknown', 'completed': None},
+             'course_name': '未映射课程', 'level': 'unknown', 'completed': None,
+             'has_activity': True, 'duties': ['学员']},
         ])
 
         store = AccountManagementStudentStore()
         rows = store.assignments(self.connection, 'manager-1')
 
-        self.assertEqual([row.state for row in rows], ['已完成', '待核对', '待核对'])
-        self.assertEqual([row.phase for row in rows], ['basic', 'basic', None])
+        self.assertEqual([row.state for row in rows], ['已完成', '未开始', '在学', '待核对'])
+        self.assertEqual([row.phase for row in rows], ['basic', 'basic', 'basic', None])
         query, params = self.query_and_params()
         self.assertNotIn('current_staff_scope', query)
         self.assertIn('from "zg".enrollment e', query)
+        self.assertIn('from "zg".task_progress progress', query)
+        self.assertIn('from "zg".account_term term', query)
+        self.assertIn('term.ended_at is null', query)
         self.assertNotIn('css.', query)
         self.assertEqual(params, {})
 
@@ -136,6 +145,7 @@ class AccountStudentStoreTests(unittest.TestCase):
             'student_id': 'student-1', 'student_name': '样本学员',
             'course_id': 'course-1', 'course_name': '初阶课程',
             'level': '初阶', 'completed': True,
+            'has_activity': True, 'duties': ['学员', '助教'],
         }])
 
         rows = AccountManagementStudentStore().matrix(self.connection, 'manager-1')
@@ -143,10 +153,28 @@ class AccountStudentStoreTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0].studentName, rows[0].courseName), ('样本学员', '初阶课程'))
         self.assertEqual((rows[0].phase, rows[0].state), ('basic', '已完成'))
+        self.assertEqual((rows[0].status, rows[0].duties), ('正常', ['学员', '助教']))
         query, params = self.query_and_params()
         self.assertNotIn('current_staff_scope', query)
         self.assertIn('from "zg".enrollment e', query)
+        self.assertIn('from "zg".task_progress progress', query)
+        self.assertIn('from "zg".account_term term', query)
         self.assertEqual(params, {})
+
+    def test_management_matrix_uses_student_role_fallback_and_marks_missing_source(self):
+        self.set_rows([
+            {'student_id': 'a', 'student_name': '甲', 'course_id': 'c1',
+             'course_name': '课程一', 'level': 'basic', 'completed': False,
+             'has_activity': True, 'duties': []},
+            {'student_id': 'b', 'student_name': '乙', 'course_id': 'c1',
+             'course_name': '课程一', 'level': 'basic', 'completed': None,
+             'has_activity': True, 'duties': ['助教']},
+        ])
+
+        rows = AccountManagementStudentStore().matrix(self.connection, 'manager-1')
+
+        self.assertEqual([(row.status, row.duties) for row in rows],
+                         [('正常', ['学员']), ('待核对', ['助教'])])
 
     def test_management_homework_uses_current_scope_and_left_joins(self):
         row = {

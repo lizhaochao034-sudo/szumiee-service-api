@@ -2828,9 +2828,24 @@
             "title": "Cells",
             "type": "array"
           },
+          "duties": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Duties",
+            "type": "array"
+          },
           "name": {
             "pattern": "\\S",
             "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "正常",
+              "待核对"
+            ],
+            "title": "Status",
             "type": "string"
           },
           "studentId": {
@@ -2842,6 +2857,8 @@
         "required": [
           "studentId",
           "name",
+          "status",
+          "duties",
           "cells"
         ],
         "title": "ManagementMatrixStudent",

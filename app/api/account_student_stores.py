@@ -211,13 +211,25 @@ class AccountManagementStudentStore:
     attention_source = 'database'
 
     def _assignments(self, connection, manager_id: str) -> list[dict]:
-        """部长可管理全部账号：读取全部选课；没有显式在学标记时不猜测进度状态。"""
+        """读取全部选课、实时学习记录和当前任职，供部长矩阵展示。"""
         schema = _qualified_schema(connection)
         rows = connection.execute(sa.text(f"""
             select member.account_id as student_id,
                    coalesce((member.personal).name, '') as student_name,
                    c.course_id as course_id, c.name as course_name, c.level,
-                   completion.completed
+                   completion.completed,
+                   exists (
+                       select 1 from {schema}.task_progress progress
+                       where progress.account_id = e.account_id
+                         and progress.course_id = e.course_id
+                   ) as has_activity,
+                   coalesce((
+                       select array_agg(term.title order by term.started_at, term.term_id)
+                       from {schema}.account_term term
+                       where term.account_id = e.account_id
+                         and term.ended_at is null
+                         and nullif(btrim(term.title), '') is not null
+                   ), array[]::text[]) as duties
             from {schema}.enrollment e
             join {schema}.account member on member.account_id = e.account_id
             join {schema}.course c on c.course_id = e.course_id
@@ -232,24 +244,42 @@ class AccountManagementStudentStore:
         return LEVEL_ALIASES.get(level) if level is not None else None
 
     @staticmethod
-    def _state(completed: bool | None) -> str:
-        """仅将账号明确记录的完成状态视为完成，其余状态保持待核对。"""
-        return '已完成' if completed is True else '待核对'
+    def _state(completed: bool | None, has_activity: bool) -> str:
+        """账号明确完成优先；未完成时按是否已有学习记录区分在学与未开始。"""
+        if completed is True:
+            return '已完成'
+        if completed is False:
+            return '在学' if has_activity else '未开始'
+        return '待核对'
 
     def assignments(self, connection, manager_id: str) -> list[ManagementCourseAssignment]:
         """返回部长范围内的学员课程状态。"""
         return [ManagementCourseAssignment(
             studentId=row['student_id'], courseId=row['course_id'],
-            phase=self._phase(row['level']), state=self._state(row['completed']),
+            phase=self._phase(row['level']),
+            state=self._state(row['completed'], bool(row.get('has_activity'))),
         ) for row in self._assignments(connection, manager_id)]
 
     def matrix(self, connection, manager_id: str) -> list[ManagementMatrixAssignment]:
-        """返回部长范围内按课程展开的矩阵记录。"""
+        """返回矩阵课程状态、当前任职及按现有口径汇总的学员状态。"""
+        rows = self._assignments(connection, manager_id)
+        known: dict[str, bool] = {}
+        duties: dict[str, list[str]] = {}
+        for row in rows:
+            student_id = row['student_id']
+            known[student_id] = known.get(student_id, True) and row['completed'] is not None
+            titles = [title.strip() for title in (row.get('duties') or []) if title.strip()]
+            current = duties.setdefault(student_id, titles or ['学员'])
+            if current != (titles or ['学员']):
+                raise ValueError('部长名册中的职务来源冲突')
         return [ManagementMatrixAssignment(
             studentId=row['student_id'], studentName=row['student_name'],
             courseId=row['course_id'], courseName=row['course_name'],
-            phase=self._phase(row['level']), state=self._state(row['completed']),
-        ) for row in self._assignments(connection, manager_id)]
+            phase=self._phase(row['level']),
+            state=self._state(row['completed'], bool(row.get('has_activity'))),
+            status='正常' if known[row['student_id']] else '待核对',
+            duties=duties[row['student_id']],
+        ) for row in rows]
 
     def attention(self, connection, manager_id: str) -> list[ManagementAttentionSource]:
         """返回真实名册中的未知关注状态，不从完成率或日期推导风险。"""

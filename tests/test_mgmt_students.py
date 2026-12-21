@@ -33,15 +33,15 @@ class ManagementStudentTests(unittest.TestCase):
         self.store.assignments.return_value = self.rows
         self.store.matrix.return_value = [
             {'studentId': 'b', 'studentName': '乙', 'courseId': 'mid-a', 'courseName': '中阶课',
-             'phase': 'mid', 'state': '未开始'},
+             'phase': 'mid', 'state': '未开始', 'status': '正常', 'duties': ['学员']},
             {'studentId': 'a', 'studentName': '甲', 'courseId': 'basic-b', 'courseName': '基础乙',
-             'phase': 'basic', 'state': '已完成'},
+             'phase': 'basic', 'state': '已完成', 'status': '正常', 'duties': ['学员', '助教']},
             {'studentId': 'a', 'studentName': '甲', 'courseId': 'basic-a', 'courseName': '基础甲',
-             'phase': 'basic', 'state': '已完成'},
+             'phase': 'basic', 'state': '已完成', 'status': '正常', 'duties': ['学员', '助教']},
             {'studentId': 'b', 'studentName': '乙', 'courseId': 'basic-a', 'courseName': '基础甲',
-             'phase': 'basic', 'state': '在学'},
+             'phase': 'basic', 'state': '在学', 'status': '正常', 'duties': ['学员']},
             {'studentId': 'd', 'studentName': '丁', 'courseId': 'unknown-phase', 'courseName': '待核对课',
-             'phase': None, 'state': '待核对'},
+             'phase': None, 'state': '待核对', 'status': '待核对', 'duties': ['学员']},
         ]
         self.store.learning_progress.return_value = {
             'studentId': 'a',
@@ -423,15 +423,15 @@ class ManagementStudentTests(unittest.TestCase):
                 {'id': 'mid-a', 'name': '中阶课', 'phase': 'mid'},
             ],
             'students': [
-                {'studentId': 'a', 'name': '甲', 'cells': [
+                {'studentId': 'a', 'name': '甲', 'status': '正常', 'duties': ['学员', '助教'], 'cells': [
                     {'courseId': 'basic-a', 'state': 'completed'},
                     {'courseId': 'basic-b', 'state': 'completed'},
                 ]},
-                {'studentId': 'b', 'name': '乙', 'cells': [
+                {'studentId': 'b', 'name': '乙', 'status': '正常', 'duties': ['学员'], 'cells': [
                     {'courseId': 'basic-a', 'state': 'inProgress'},
                     {'courseId': 'mid-a', 'state': 'notStarted'},
                 ]},
-                {'studentId': 'd', 'name': '丁', 'cells': [
+                {'studentId': 'd', 'name': '丁', 'status': '待核对', 'duties': ['学员'], 'cells': [
                     {'courseId': 'unknown-phase', 'state': 'unknown'},
                 ]},
             ],
