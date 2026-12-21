@@ -3,7 +3,7 @@
 import csv
 from collections import defaultdict
 from contextlib import contextmanager
-from datetime import timedelta, timezone
+from datetime import date as CalendarDate, timedelta, timezone
 from fractions import Fraction
 from io import StringIO
 from typing import Annotated, Literal, Protocol
@@ -17,6 +17,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.auth import AuthRoute, Identity, auth_settings, me
 from app.api.learning import SCHEMA, LEVEL_ALIASES, LEVELS, course_percentage, round_half_up
 from app.api.learning_models import ProgressError
+from app.api.report_time import ReportPeriod
+from app.api.report_time import local_report_period
 from app.api.staff import RosterMember
 
 router = APIRouter(
@@ -109,6 +111,19 @@ class PublishedAssignmentCount(BaseModel):
     submittedCount: int = Field(ge=0)
 
 
+class WorkbenchReportRow(BaseModel):
+    """助教工作台仅显示汇报项目、日期、时段、姓名和阶段，不暴露长作业名。"""
+
+    submissionId: str
+    studentId: str
+    studentName: str
+    courseId: str
+    courseName: str
+    status: Literal['scheduled']
+    date: CalendarDate
+    period: ReportPeriod | None = None
+
+
 class TutorAttention(TutorScope):
     """返回关注名单及按课程筛选的助教工作台摘要。"""
 
@@ -121,6 +136,7 @@ class TutorAttention(TutorScope):
     items: list[AttentionStudent]
     averageProgressPercent: int | None = Field(ge=0, le=100)
     publishedAssignments: list[PublishedAssignmentCount]
+    upcomingReports: list[WorkbenchReportRow] = Field(default_factory=list)
 
 
 class StudentChapter(BaseModel):
@@ -336,7 +352,7 @@ def _published_assignment_counts(connection, course_id: str,
 
 @router.get('/attention', operation_id='readTutorAttention')
 def read_attention(request: Request, courseId: CourseFilter = None, user: Identity = Depends(me)) -> TutorAttention:
-    """读取当前负责范围的关注名单，并仅在选定课程时计算进度与报名摘要。"""
+    """读取负责范围、待评价汇报与选定课程的进度和报名摘要。"""
     with _snapshot(request, user) as (store, connection):
         source = getattr(store, 'attention_source', None)
         if source not in ('database', 'virtual'):
@@ -344,6 +360,7 @@ def read_attention(request: Request, courseId: CourseFilter = None, user: Identi
         roster = _list(store.assignments(connection, user.id, None), user.id, courseId)
         average = None
         assignments = []
+        upcoming = []
         pending_review, pending_evaluation, pending_recognition = 0, 0, 0
         counter = getattr(type(store), 'attention_counts', None)
         if source == 'database' and callable(counter):
@@ -352,6 +369,10 @@ def read_attention(request: Request, courseId: CourseFilter = None, user: Identi
             student_ids = [student.id for student in roster.items]
             average = _average_course_progress(connection, courseId, student_ids)
             assignments = _published_assignment_counts(connection, courseId, student_ids)
+        reader = getattr(store, 'upcoming_reports', None)
+        if source == 'database' and callable(reader) and roster.items:
+            upcoming = reader(connection=connection, tutor=user.id, students=[student.id for student in roster.items],
+                              course=courseId)
     items = [
         AttentionStudent(id=row.id, name=row.name, status=row.status, updatedAt=row.updatedAt)
         for row in roster.items if row.status in ('停滞', '偏慢')
@@ -361,7 +382,7 @@ def read_attention(request: Request, courseId: CourseFilter = None, user: Identi
         pendingReviewCount=pending_review, pendingEvaluationCount=pending_evaluation,
         pendingRecognitionCount=pending_recognition,
         unknownCount=sum(row.status is None for row in roster.items), total=len(items), items=items,
-        averageProgressPercent=average, publishedAssignments=assignments,
+        averageProgressPercent=average, publishedAssignments=assignments, upcomingReports=upcoming,
     )
 
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.api.homework_status import normalize_homework_status
 from app.api.learning import SCHEMA, current_account
 from app.api.learning_models import ProgressError
+from app.api.report_time import ReportPeriod, local_report_period
 from app.api.materials import Assignment, MaterialStore
 from app.core import accounts
 
@@ -34,6 +35,7 @@ class HomeworkHistoryItem(BaseModel):
     round: int | None
     submittedAt: datetime
     scheduledDate: date | None
+    scheduledPeriod: ReportPeriod | None = None
     score: dict | None
 
 
@@ -57,6 +59,7 @@ class HomeworkDetailBatch(BaseModel):
 
     batchName: str
     date: date
+    period: ReportPeriod | None = None
     assistantName: str | None
 
 
@@ -150,9 +153,12 @@ def _history_summaries(request: Request, connection, account_id: str, course_id:
                 where outcome.submission_id=item.submission_id) as report_result,
                exists (select 1 from {SCHEMA}.presentation_schedule plan
                        where plan.submission_id=item.submission_id and plan.published) as published,
-               (select (plan.scheduled_at at time zone 'Asia/Shanghai')::date
+                (select (plan.scheduled_at at time zone 'Asia/Shanghai')::date
                 from {SCHEMA}.presentation_schedule plan
                 where plan.submission_id=item.submission_id and plan.published) as "scheduledDate",
+               (select {local_report_period('plan.scheduled_at')}
+                from {SCHEMA}.presentation_schedule plan
+                where plan.submission_id=item.submission_id and plan.published) as "scheduledPeriod",
                (select sum(score.score) from {SCHEMA}.criterion_score score
                 where score.submission_id=item.submission_id) as total,
                (select sum(score.max_score) from {SCHEMA}.criterion_score score
@@ -272,6 +278,7 @@ def read_submission(request: Request, response: Response, submission_id: str):
                        case when report.result in ('reject','不通过') then report.comment end as report_reason,
                        report.completed_at, (assessor.personal).name as reviewer_name,
                        plan.batch, (plan.scheduled_at at time zone 'Asia/Shanghai')::date as scheduled_date,
+                       {local_report_period('plan.scheduled_at')} as scheduled_period,
                        (assistant.personal).name as assistant_name
                 from {SCHEMA}.submission item
                 left join {SCHEMA}.course course on course.course_id=item.course_id
@@ -322,10 +329,11 @@ def read_submission(request: Request, response: Response, submission_id: str):
             return {'accountId': account_id, 'id': submission_id, 'courseId': row['course_id'], 'courseName': row['course_name'],
                     'assignmentId': row['assignment_id'], 'assignmentName': row['assignment_name'],
                     'status': _status(status_row), 'round': round_number, 'submittedAt': row['submitted_at'],
-                    'scheduledDate': row['scheduled_date'], 'score': scores,
+                    'scheduledDate': row['scheduled_date'], 'scheduledPeriod': row['scheduled_period'], 'score': scores,
                     'repoUrl': _safe_repository(row['repository_url']), 'ppt': materials['ppt'], 'video': materials['video'],
                     'reviewComment': row['material_comment'],
                     'batch': HomeworkDetailBatch(batchName=row['batch'], date=row['scheduled_date'],
+                                                 period=row['scheduled_period'],
                                                  assistantName=row['assistant_name']) if row['scheduled_date'] else None,
                     'report': HomeworkDetailReport(result='pass' if result in ('pass','通过') else 'reject',
                                                    reason=row['report_reason'], reviewerName=row['reviewer_name'],

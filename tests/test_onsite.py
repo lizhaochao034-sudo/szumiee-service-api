@@ -1,12 +1,17 @@
 """现场确认请求只能携带本人看到的细则版本与逐项选择。"""
 
 from decimal import Decimal
+from datetime import datetime, time, timezone
 from unittest import TestCase
 
 from pydantic import ValidationError
 
 from app.api.onsite import ConfirmedScore, ConfirmedPresentation, PresentationEvaluation, ScoreConfirmation
 from scripts.export_openapi import export_schema
+from app.api.report_time import local_report_period, report_period
+from app.api.learning_models import ReportSchedule
+from app.api.history import HomeworkDetailBatch, HomeworkHistoryItem
+from app.api.review import ReviewItem
 
 
 class ConfirmationTests(TestCase):
@@ -73,3 +78,26 @@ class PresentationEvaluationTests(TestCase):
 
     def test_evaluation_route_is_in_exported_contract(self):
         self.assertIn('/api/v1/ta/homework-submissions/{id}/evaluation', export_schema())
+
+
+class ReportTimeContractTests(TestCase):
+    """所有公开汇报日期模型保留日期和可选时段，旧记录不补造时段。"""
+
+    def test_both_persisted_periods_and_legacy_unknown(self):
+        self.assertEqual(report_period(time(8)), '上午')
+        self.assertEqual(report_period(time(14)), '下午')
+        self.assertIsNone(report_period(time(0)))
+        self.assertIsNone(report_period(None))
+        self.assertIn('Asia/Shanghai', local_report_period('plan.scheduled_at'))
+        self.assertIn("time '00:00'", local_report_period('plan.scheduled_at'))
+
+    def test_public_date_projections_share_legacy_compatibility(self):
+        self.assertIsNone(ReportSchedule(date='2026-12-22', batchName='历史批次', assistantName=None, period=None).period)
+        self.assertEqual(ReportSchedule(date='2026-12-22', batchName='上午批次', assistantName=None, period='上午').period, '上午')
+        self.assertEqual(HomeworkDetailBatch(batchName='历史批次', date='2026-12-22', assistantName=None, period='下午').period, '下午')
+        self.assertEqual(HomeworkHistoryItem(id='sample', courseId='c', courseName='C 语言', assignmentId='a',
+            assignmentName='作业', status='scheduled', round=1, submittedAt=datetime(2026, 12, 20, tzinfo=timezone.utc),
+            scheduledDate='2026-12-22', scheduledPeriod='上午', score=None).scheduledPeriod, '上午')
+        self.assertEqual(ReviewItem(submissionId='sample', studentId='student', studentName='学员', courseId='c',
+            courseName='C 语言', assignmentName='作业', submittedAt=datetime(2026, 12, 20, tzinfo=timezone.utc),
+            status='scheduled', batchName='上午批次', date='2026-12-22', period='上午').period, '上午')

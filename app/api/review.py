@@ -20,6 +20,7 @@ from app.api.homework_status import (
 )
 from app.api.learning import SCHEMA, _lock_progress
 from app.api.learning_models import ProgressError
+from app.api.report_time import ReportPeriod, local_report_period
 from app.core.roles import role_match_sql
 from app.api.materials import Assignment, FileType, MaterialStore, material_response
 
@@ -43,6 +44,7 @@ class ReviewItem(BaseModel):
     status: QueueStatus
     batchName: str | None = None
     date: CalendarDate | None = None
+    period: ReportPeriod | None = None
 
 
 class CourseOption(BaseModel):
@@ -240,6 +242,8 @@ def read_queue(request: Request, user: Identity = Depends(me), status: QueueStat
          where plan.submission_id = item.submission_id) as "batchName",
         (select (plan.scheduled_at at time zone 'Asia/Shanghai')::date from {SCHEMA}.presentation_schedule plan
          where plan.submission_id = item.submission_id) as date,
+        (select {local_report_period('plan.scheduled_at')} from {SCHEMA}.presentation_schedule plan
+         where plan.submission_id = item.submission_id) as period,
     """ if onsite else ''
     with _transaction(request, user, user.id) as connection:
         result = connection.execute(sa.text(f"""

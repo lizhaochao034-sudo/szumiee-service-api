@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from app.api import account_homework_drafts as service_drafts
 from app.api.homework_status import display_homework_status, normalize_homework_status
 from app.api.learning_models import InvalidProgress, Progress, ProgressError, UpdatedProgress
+from app.api.report_time import local_report_period
 from app.core import accounts
 from app.core.security import COOKIE_NAME, read_token
 
@@ -225,6 +226,7 @@ def _catalogue(connection, account_id: str, *, allow_resubmit: bool = False) -> 
         if homework and (homework['passed'] or stage == 'scheduled'):
             schedule = connection.execute(sa.text(f"""
                 select plan.batch as "batchName", (plan.scheduled_at at time zone 'Asia/Shanghai')::date as date,
+                       {local_report_period('plan.scheduled_at')} as period,
                        (assistant.personal).name as "assistantName"
                 from {SCHEMA}.presentation_schedule plan join {SCHEMA}.submission item using (submission_id)
                 left join {SCHEMA}.account assistant on assistant.account_id = plan.presentation_ta_account_id

@@ -10,6 +10,8 @@ from app.api.mgmt_students import (
 )
 from app.api.students import AssignmentRow, ChapterCounts, _unavailable
 from app.api.homework_status import homework_status_values
+from app.api.report_time import local_report_period
+from app.api.students import WorkbenchReportRow
 from app.core.accounts import BUSINESS_SCHEMA
 
 
@@ -134,6 +136,39 @@ class AccountStudentStore:
             order by chapter.pos, chapter.chapter_id
         """), {'tutor_id': tutor, 'student_id': student, 'course_id': course}).mappings().all()
         return [ChapterCounts.model_validate(row) for row in rows]
+
+    def upcoming_reports(self, connection, tutor: str, students: list[str], course: str) -> list[WorkbenchReportRow]:
+        """工作台读取同一既定场次，日期与上午/下午和发布、改期保持一致。"""
+        if not students:
+            return []
+        schema = _qualified_schema(connection)
+        rows = connection.execute(sa.text(f"""
+            select item.submission_id as "submissionId", item.student_account_id as "studentId",
+                   (student.personal).name as "studentName", item.course_id as "courseId",
+                   course.name as "courseName",
+                   (plan.scheduled_at at time zone 'Asia/Shanghai')::date as date,
+                   {local_report_period('plan.scheduled_at')} as period
+            from {schema}.presentation_schedule plan
+            join {schema}.submission item using (submission_id)
+            join {schema}.course course on course.course_id = item.course_id
+            join {schema}.account student on student.account_id = item.student_account_id
+            where plan.published and plan.presentation_ta_account_id = :tutor
+              and item.student_account_id = any(:students)
+              and (cast(:course as text) is null or item.course_id = cast(:course as text))
+              and item.status in ('scheduled', 'processing', '已排期')
+              and exists (select 1 from {schema}.material_review decision
+                          where decision.submission_id = item.submission_id
+                            and decision.result in ('pass', '通过'))
+              and exists (select 1 from {schema}.member_homework work
+                          where work.account_id = item.student_account_id and work.course_id = item.course_id
+                            and work.assignment_id = item.assignment_id and work.submission_id = item.submission_id
+                            and work.publication in ('published', '已发布', 'draft', '草稿'))
+              and not exists (select 1 from {schema}.presentation_result result
+                              where result.submission_id = item.submission_id)
+            order by date, plan.scheduled_at, item.submission_id
+            limit 3
+        """), {'tutor': tutor, 'students': students, 'course': course}).mappings().all()
+        return [WorkbenchReportRow.model_validate(dict(row, status='scheduled')) for row in rows]
 
     def attention_counts(self, connection, tutor: str) -> tuple[int, int, int]:
         """统计待我材料审核、待我现场评价、待我认定的学员去重人数。"""

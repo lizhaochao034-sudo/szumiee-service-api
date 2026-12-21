@@ -1648,6 +1648,21 @@
             "format": "date",
             "title": "Date",
             "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
           }
         },
         "required": [
@@ -1800,6 +1815,21 @@
               }
             ],
             "title": "Scheduleddate"
+          },
+          "scheduledPeriod": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduledperiod"
           },
           "score": {
             "anyOf": [
@@ -4256,6 +4286,21 @@
             "format": "date",
             "title": "Date",
             "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
           }
         },
         "required": [
@@ -4340,6 +4385,21 @@
             "minLength": 1,
             "title": "Managerid",
             "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
           }
         },
         "required": [
@@ -4652,6 +4712,21 @@
               }
             ],
             "title": "Date"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
           },
           "status": {
             "enum": [
@@ -5623,6 +5698,13 @@
             "minimum": 0.0,
             "title": "Unknowncount",
             "type": "integer"
+          },
+          "upcomingReports": {
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchReportRow"
+            },
+            "title": "Upcomingreports",
+            "type": "array"
           }
         },
         "required": [
@@ -5900,6 +5982,67 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WorkbenchReportRow": {
+        "description": "助教工作台仅显示汇报项目、日期、时段、姓名和阶段，不暴露长作业名。",
+        "properties": {
+          "courseId": {
+            "title": "Courseid",
+            "type": "string"
+          },
+          "courseName": {
+            "title": "Coursename",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "上午",
+                  "下午"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "status": {
+            "const": "scheduled",
+            "title": "Status",
+            "type": "string"
+          },
+          "studentId": {
+            "title": "Studentid",
+            "type": "string"
+          },
+          "studentName": {
+            "title": "Studentname",
+            "type": "string"
+          },
+          "submissionId": {
+            "title": "Submissionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "studentId",
+          "studentName",
+          "courseId",
+          "courseName",
+          "status",
+          "date"
+        ],
+        "title": "WorkbenchReportRow",
         "type": "object"
       }
     }
@@ -11093,7 +11236,7 @@
     },
     "/api/v1/ta/attention": {
       "get": {
-        "description": "读取当前负责范围的关注名单，并仅在选定课程时计算进度与报名摘要。",
+        "description": "读取负责范围、待评价汇报与选定课程的进度和报名摘要。",
         "operationId": "readTutorAttention",
         "parameters": [
           {

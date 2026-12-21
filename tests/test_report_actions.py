@@ -51,12 +51,26 @@ class ReportActionTests(TestCase):
     def test_reschedule_input(self):
         """改期仅允许日历日期，必须带回原页面看到的日期和人数。"""
         sample = dict(managerId='head', expectedStudentCount=3, expectedDate='2026-12-23', date='2026-12-25')
-        self.assertEqual(actions.RescheduleRequest(**sample).model_dump(mode='json'), sample)
+        self.assertEqual(actions.RescheduleRequest(**sample).model_dump(mode='json', exclude_none=True), sample)
+        self.assertEqual(actions.RescheduleRequest(**sample, period='下午').period, '下午')
         for change in (dict(expectedDate=None), dict(date='2026-02-30'), dict(expectedDate='1766448000'),
                        dict(date='2026-12-25T00:00:00Z'), dict(expectedStudentCount=0),
                        dict(expectedStudentCount=True), dict(assistantId='other')):
             with self.subTest(change=change), self.assertRaises(ValidationError):
                 actions.RescheduleRequest(**{**sample, **change})
+
+    def test_reschedule_requires_matching_period_for_confirmed_slots(self):
+        """未知时段允许首次补选；已确认的时段不能随日期被清零或悄悄更换。"""
+        first = SimpleNamespace(period=None, day_time=time(0), day='2026-12-23')
+        self.assertEqual(actions._reschedule_period(first, None), None)
+        self.assertEqual(actions._reschedule_period(first, '下午'), '下午')
+        first.period = '上午'
+        first.day_time = time(8)
+        self.assertEqual(actions._reschedule_period(first, None), '上午')
+        self.assertEqual(actions._reschedule_period(first, '上午'), '上午')
+        with self.assertRaises(HTTPException) as raised:
+            actions._reschedule_period(first, '下午')
+        self.assertEqual(raised.exception.status_code, 409)
 
     def test_closed_batch_cannot_reschedule(self):
         """批次出现已办记录时，不允许再改整批日期。"""

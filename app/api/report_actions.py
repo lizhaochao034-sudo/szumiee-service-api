@@ -13,6 +13,7 @@ from app.api.auth import AuthRoute, Identity, auth_settings, check_origin, me, u
 from app.api.homework_status import homework_status_values, normalize_homework_status
 from app.api.learning import SCHEMA, _lock_progress
 from app.api.learning_models import ProgressError
+from app.api.report_time import ClockTime, ReportPeriod, local_report_period, report_period
 from app.api.publish import BatchAssistant, _read
 from app.core.roles import role_match_sql
 
@@ -63,6 +64,7 @@ class RescheduleRequest(BaseModel):
     expectedDate: ReportDay
     expectedStudentCount: int = Field(strict=True, gt=0)
     date: ReportDay
+    period: ReportPeriod | None = None
 
 
 class AssignRequest(BaseModel):
@@ -81,7 +83,7 @@ class BatchSummary(BaseModel):
     id: str
     name: str
     date: CalendarDate
-    period: Literal['上午', '下午'] | None = None
+    period: ReportPeriod | None = None
     studentCount: int
     assistant: BatchAssistant | None
 
@@ -136,6 +138,11 @@ def _lock(connection, key):
                        {'key': f'{SCHEMA}:report:{key}'})
 
 
+def _report_day_label(day, period):
+    """站内通知按与界面相同的日历和时段表述，不输出零点占位。"""
+    return f'{day} {period}' if period else str(day)
+
+
 def _assistant(connection, assistant_id, attendees):
     if assistant_id is None:
         return None
@@ -159,6 +166,7 @@ def _batch_rows(connection, batch_id):
     rows = connection.execute(sa.text(f"""
         select plan.batch, (plan.scheduled_at at time zone 'Asia/Shanghai')::date as day,
                (plan.scheduled_at at time zone 'Asia/Shanghai')::time as day_time,
+               {local_report_period('plan.scheduled_at')} as period,
                plan.presentation_ta_account_id as reviewer, item.student_account_id as student,
                item.assignment_id, item.status, work.name as title
         from {SCHEMA}.presentation_schedule plan join {SCHEMA}.submission item using (submission_id)
@@ -167,7 +175,8 @@ def _batch_rows(connection, batch_id):
     """), {'batch': batch_id}).mappings().all()
     if not rows:
         raise HTTPException(404, '未找到已发布的批次')
-    if len({(row.batch, row.day, getattr(row, 'day_time', None), row.assignment_id, row.reviewer)
+    if len({(row.batch, row.day, getattr(row, 'day_time', None), getattr(row, 'period', None),
+             row.assignment_id, row.reviewer)
             for row in rows}) != 1:
         raise HTTPException(409, '批次安排不一致，请先核对')
     if any(normalize_homework_status(row.status) != 'scheduled' for row in rows):
@@ -177,9 +186,17 @@ def _batch_rows(connection, batch_id):
 
 def _report_period(value: ClockTime | None) -> Literal['上午', '下午'] | None:
     """旧安排以零点表示尚未约定时段；其余按当日中午划分上午和下午。"""
-    if value is None or value.hour == 0 and value.minute == 0 and value.second == 0:
-        return None
-    return '上午' if value.hour < 12 else '下午'
+    return report_period(value)
+
+
+def _reschedule_period(first, requested: Literal['上午', '下午'] | None):
+    """有已确认时段的批次必须明确提供时段；保留旧客户端更新日期时的原时段。"""
+    current = first.get('period') if isinstance(first, dict) else getattr(first, 'period', None)
+    if current is None:
+        return requested
+    if requested is not None and requested != current:
+        raise HTTPException(409, '请在现有安排中单独调整时段')
+    return current
 
 
 def _candidates(connection, body):
@@ -261,6 +278,9 @@ def publish_batch(body: PublishRequest, request: Request, user: Identity = Depen
                 """), {'batch': batch_id, 'day': body.date, 'minutes': 8 * 60 if period == '上午' else 14 * 60})
                 if changed_slot.rowcount != len(existing):
                     raise HTTPException(409, '批次成员已变化，请刷新安排')
+                for old in existing:
+                    notify(connection, user.id, old.student, '汇报日期已变更',
+                           f'{old.title} · {old.batch}，汇报时间补全为 {_report_day_label(body.date, period)}。评审安排不变。')
             period = stored_period or period
         rows = _candidates(connection, body)
         attendees = {row.student for row in existing}
@@ -306,24 +326,35 @@ def reschedule_batch(
         first = rows[0]
         attendees = {row.student for row in rows}
         assistant = _assistant(connection, first.reviewer, attendees)
-        period = _report_period(getattr(first, 'day_time', None))
+        period = _reschedule_period(first, body.period)
         batch = BatchSummary(id=id, name=first.batch, date=body.date, period=period,
                              studentCount=len(attendees), assistant=assistant)
-        if first.day == body.date:
+        if first.day == body.date and (body.period is None or body.period == _report_period(first.day_time)):
             return AssignmentReceipt(batch=batch, notifiedCount=0)
         if first.day != body.expectedDate or len(attendees) != body.expectedStudentCount:
             raise HTTPException(409, '日期或人数已变更，请刷新安排后核对')
+        old_clock = getattr(first, 'day_time', None)
+        old_period = _report_period(old_clock)
+        if old_period is not None and period == old_period:
+            new_clock = old_clock
+        else:
+            new_clock = ClockTime(8 if period == '上午' else 14) if period else ClockTime(0)
         changed = connection.execute(sa.text(f"""
             update {SCHEMA}.presentation_schedule
-            set scheduled_at = (cast(:day as timestamp)
-                + ((scheduled_at at time zone 'Asia/Shanghai')::time - time '00:00'))
-                at time zone 'Asia/Shanghai'
+            set scheduled_at = (cast(:day as timestamp) + cast(:clock as interval)) at time zone 'Asia/Shanghai'
             where batch_id = :batch and published
-        """), dict(day=body.date, batch=id))
+        """), dict(day=body.date, clock=new_clock, batch=id))
         if changed.rowcount != len(rows):
             raise HTTPException(409, '批次成员已变化，请刷新安排')
-        text = f'{first.title} · {first.batch}，汇报日期由 {first.day} 改为 {body.date}。具体上下午以群内通知为准。'
+        old_label = _report_day_label(first.day, old_period)
+        new_label = _report_day_label(body.date, period)
+        change_text = f'汇报日期由 {old_label} 改为 {new_label}' if old_label != new_label else f'汇报时间仍为 {new_label}'
+        text = f'{first.title} · {first.batch}，{change_text}。' + (
+            '具体上下午以群内通知为准。' if period is None else '')
         for student in sorted(attendees):
+            if period is not None:
+                notify(connection, user.id, student, '汇报日期已变更',
+                       f'{first.title} · {first.batch}，{change_text}。评审安排不变。')
             notify(connection, user.id, student, '汇报日期已变更', text)
         return AssignmentReceipt(batch=batch, notifiedCount=len(attendees))
 

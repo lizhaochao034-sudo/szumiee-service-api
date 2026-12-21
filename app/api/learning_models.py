@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.api.report_time import ReportPeriod
+
 
 class Task(BaseModel):
     id: str
@@ -47,6 +49,7 @@ class Resource(BaseModel):
 
 class ReportSchedule(BaseModel):
     date: CalendarDate
+    period: ReportPeriod | None = None
     batchName: str
     assistantName: str | None
 
