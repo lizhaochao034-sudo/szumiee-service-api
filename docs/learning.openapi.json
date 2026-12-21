@@ -5358,6 +5358,16 @@
             "title": "Items",
             "type": "array"
           },
+          "pendingRecognitionCount": {
+            "minimum": 0.0,
+            "title": "Pendingrecognitioncount",
+            "type": "integer"
+          },
+          "pendingReviewCount": {
+            "minimum": 0.0,
+            "title": "Pendingreviewcount",
+            "type": "integer"
+          },
           "publishedAssignments": {
             "items": {
               "$ref": "#/components/schemas/PublishedAssignmentCount"
@@ -5399,6 +5409,8 @@
           "total",
           "source",
           "studentCount",
+          "pendingReviewCount",
+          "pendingRecognitionCount",
           "unknownCount",
           "items",
           "averageProgressPercent",

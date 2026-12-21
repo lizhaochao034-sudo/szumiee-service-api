@@ -62,6 +62,32 @@ class AccountStudentStoreTests(unittest.TestCase):
             'tutor_id': 'tutor-1', 'student_id': 'student-1', 'course_id': 'course-1',
         })
 
+    def test_tutor_attention_counts_are_distinct_people_in_current_scope(self):
+        """待审核按负责关系去重，待我认定只计待初审的真实认定申请。"""
+        self.connection.execute.return_value.mappings.return_value.one.return_value = {
+            'pending_review': 2, 'pending_recognition': 1,
+        }
+        self.assertEqual(AccountStudentStore().attention_counts(self.connection, 'tutor-1'), (2, 1))
+        query, params = self.query_and_params()
+        self.assertIn('current_tutors', query)
+        self.assertIn('count(distinct student_account_id)', query)
+        self.assertIn('select distinct item.student_id', query)
+        self.assertIn("item.status = 'submitted' and item.minister_at is null", query)
+        self.assertIn('item.student_account_id <> :tutor_id', query)
+        self.assertEqual(params['tutor_id'], 'tutor-1')
+        self.assertIn('review', params['review_statuses'])
+
+    def test_tutor_attention_counts_reject_negative_results(self):
+        """异常计数不冒充为零或有效人数。"""
+        for row in ({'pending_review': -1, 'pending_recognition': 0},
+                    {'pending_review': 0, 'pending_recognition': -1},
+                    {'pending_review': None, 'pending_recognition': 0}):
+            with self.subTest(row=row):
+                self.connection.execute.return_value.mappings.return_value.one.return_value = row
+                with self.assertRaises(Exception) as error:
+                    AccountStudentStore().attention_counts(self.connection, 'tutor-1')
+                self.assertEqual(getattr(error.exception, 'status_code', None), 503)
+
     def test_management_range_binds_manager_and_maps_only_explicit_completion(self):
         self.set_rows([
             {'student_id': 'a', 'student_name': '甲', 'course_id': 'c1',

@@ -8,7 +8,8 @@ from app.api.mgmt_students import (
     ManagementCourseAssignment,
     ManagementMatrixAssignment,
 )
-from app.api.students import AssignmentRow, ChapterCounts
+from app.api.students import AssignmentRow, ChapterCounts, _unavailable
+from app.api.homework_status import homework_status_values
 from app.core.accounts import BUSINESS_SCHEMA
 
 
@@ -93,6 +94,45 @@ class AccountStudentStore:
             order by chapter.pos, chapter.chapter_id
         """), {'tutor_id': tutor, 'student_id': student, 'course_id': course}).mappings().all()
         return [ChapterCounts.model_validate(row) for row in rows]
+
+    def attention_counts(self, connection, tutor: str) -> tuple[int, int]:
+        """按当前负责范围统计待我审核、待我认定的学员去重人数。"""
+        schema = _qualified_schema(connection)
+        row = connection.execute(sa.text(f"""
+            with pending_review as (
+                select item.student_account_id
+                from {schema}.submission item
+                join {schema}.enrollment enrollment
+                  on enrollment.account_id = item.student_account_id
+                 and enrollment.course_id = item.course_id
+                 and enrollment.submission_id = item.submission_id
+                join {schema}.current_tutors tutor
+                  on tutor.student_account_id = item.student_account_id
+                 and tutor.course_id = item.course_id
+                 and tutor.tutor_account_id = :tutor_id
+                where item.submitted_at is not null and item.student_account_id <> :tutor_id
+                  and item.status = any(:review_statuses)
+            ), pending_recognition as (
+                select distinct item.student_id
+                from {schema}.certification item
+                where item.status = 'submitted' and item.minister_at is null
+                  and item.student_id <> :tutor_id
+                  and exists (
+                      select 1 from {schema}.current_tutors tutor
+                      where tutor.student_account_id = item.student_id
+                        and tutor.tutor_account_id = :tutor_id
+                  )
+            )
+            select (select count(distinct student_account_id) from pending_review) as pending_review,
+                   (select count(*) from pending_recognition) as pending_recognition
+        """), {'tutor_id': tutor, 'review_statuses': list(homework_status_values('review'))}).mappings().one()
+        try:
+            review, recognition = int(row['pending_review']), int(row['pending_recognition'])
+        except (TypeError, ValueError):
+            raise _unavailable() from None
+        if review < 0 or recognition < 0:
+            raise _unavailable()
+        return review, recognition
 
 
 class AccountManagementStudentStore:

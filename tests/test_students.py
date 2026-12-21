@@ -50,6 +50,7 @@ class StudentTests(unittest.TestCase):
         self.assertEqual(set(group.items[0].model_dump()), {'id', 'name', 'status', 'updatedAt'})
         self.assertIsNone(group.averageProgressPercent)
         self.assertEqual(group.publishedAssignments, [])
+        self.assertEqual((group.pendingReviewCount, group.pendingRecognitionCount), (0, 0))
         self.store.chapters.assert_not_called()
 
     def test_attention_marks_database_source_without_inventing_unknown_states(self):
@@ -58,6 +59,26 @@ class StudentTests(unittest.TestCase):
 
         self.assertEqual(group.source, 'database')
         self.assertEqual((group.studentCount, group.unknownCount, group.total), (2, 1, 1))
+        self.assertEqual((group.pendingReviewCount, group.pendingRecognitionCount), (0, 0))
+
+    def test_attention_exposes_database_counts_for_three_metrics(self):
+        """真实适配器提供待我审核、待我认定人数；合成来源不编造人数。"""
+        class CountingStore:
+            attention_source = 'database'
+
+            def __init__(self, rows):
+                self.rows = rows
+                self.counts = (3, 2)
+
+            def assignments(self, *_):
+                return self.rows
+
+            def attention_counts(self, *_):
+                return self.counts
+
+        self.state.student_store = CountingStore([self.first, self.second, self.other])
+        group = read_attention(self.request, user=self.tutor)
+        self.assertEqual((group.studentCount, group.pendingReviewCount, group.pendingRecognitionCount), (2, 3, 2))
 
     def test_attention_rejects_unmarked_data_source(self):
         self.store.attention_source = None
