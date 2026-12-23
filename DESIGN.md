@@ -1,90 +1,63 @@
 # 设计说明
 
-当前实现的模型与规则。只描述现状。
+本文件概述当前实现的关键数据口径与边界。运行方式和状态见 [README.md](README.md)，服务器记录见 [DEPLOY.md](DEPLOY.md)。
+**交接基线：2026-12-21 20:14（上海时间）。**
 
-## 身份
+## 账号与会话
 
-账号在业务表 `zg.account`：
+- 业务账号在 `zg.account`（`account_id`、`personal.name`、`login.username/password_hash`、`roles`、`menu_scopes`、`session_id` 等）。`AUTH_MODE=account` 为本地真实副本模式；`table` 仅保留给独立认证表演示。
+- 登录使用 Argon2id 校验；成功后签发 HS256 JWT（30 分钟）并绑定数据库会话 `session_id`，每次请求验签并回查会话。
+- `menu_scopes` 来自真实 `roles/职务`（学员、助教、部长），助教和部长能力按当前范围和职责复核；不凭姓名或历史职务赋值。
 
-| 列 | 说明 |
-| --- | --- |
-| `account_id` text | 主键，进度表的归属键 |
-| `username` text | 登录名 |
-| `password_hash` text | Argon2id |
-| `roles` text[] | 取第一项作为当前角色：`student` / `ta` / `mgmt` |
-| `session_id` uuid | 当前会话；登录写入，登出置空 |
+## 课程完成（0012 以后）
 
-`AUTH_MODE=table` 时改读 `service_auth.account`（UUID 主键），用于只有独立认证库的部署。
-
-## 会话
-
-- 登录成功签发 JWT（HS256，30 分钟），`sub=account_id`，`jti=session_id`。
-- 每个请求验签后回查 `zg.account.session_id` 是否等于 `jti`，不等即 401。
-- Cookie 名 `service_session`，`HttpOnly`、`SameSite=Lax`；`Path` 由 `COOKIE_PATH` 决定。
-- `login`/`logout` 校验 `Origin` 必须在 `AUTH_ORIGINS` 内。
-
-重新登录会替换 `session_id`，旧会话立即失效。
-
-## 数据模型
+数据事实与展示分离。`account.learning.courses[]` 是资格读取入口，但由数据库函数 `zg.account_learning_record(aid, route)` 根据学习/汇报事实派生，不能直接手改 `account.learning`（`fill_account_collections` 会拒绝与源事实不一致的写入）。
 
 ```
-zg.account ─┬─< zg.enrollment        (account_id, course_id)
-            ├─< zg.task_progress     (account_id, course_id, chapter_id, task_id) → done
-            └─< zg.chapter_revision  (account_id, course_id, chapter_id) → version
+完成 = 显式完成（如教师免修，enrollment_data.completed=true）
+      OR [ 课程至少有一项必做任务，且全部必做完成
+           AND (课程没有 zg.assignment 配置
+                OR 每份配置都有本人该课程对应作业的 presentation_result.result IN ('pass','通过')) ]
 ```
 
-| 表 | 作用 |
-| --- | --- |
-| `zg.enrollment` | 学员选了哪些课；决定可见范围 |
-| `zg.task_progress` | 每个任务的完成状态与更新时间 |
-| `zg.chapter_revision` | 章节版本号，用于并发校验 |
+- 必做来自 `zg.task.requirement='required'`；选做不参与完成判定。仅看 `task_progress.done`，不按百分比近似。
+- 是否有大作业以 `zg.assignment.course_id` 是否有记录为准；不通过前端状态或 `member_homework` 猜。
+- `finished_at`：显式完成沿用原值；否则取必做任务最后完成时间与通过汇报时间的较晚值。
+- 触发器：既有 `task_progress` / `chapter` / `task` 的账号刷新链现在调用新派生函数；迁移另在 `zg.presentation_result`、`zg.assignment` 增改删后刷新受影响学生账号。现场评价、任务取消/补回后可即时回读。
+- 迁移 `0012_course_completion.py` 还回填已有账号。应用层（如 `students._student`）读取账号完成位；当没有在学课程时会回退展示最近已完成的课程学习位置，但**不会**由此推断完成位。
 
-`task_progress` 与 `chapter_revision` 的外键均为 `ON DELETE CASCADE`，分别指向 `zg.account` 和 `zg.task` / `zg.chapter`。
+## 等级与认证
 
-## 进度计算
+- 资格看本人当前适用发布路线的课程要求，逐课读取上面派生的账号 `completed`；空目录/缺失为 `null`（待核对），明确未完成为未达标，不把未知当合格。
+- 初阶、中阶本期开放本人申请：资格达标后写申请、逐课证据和幂等回执；已有申请/记录时拒绝重复。申请受理后锁定申请时范围的必做任务。
+- 部长初审：仅 `submitted` → `minister_approved`；保存经办人/时间/依据。终审与证书由综合管理后台/后续模块负责，本服务没有伪造最终授级。
+- 前端通过接口读取申请状态；不要直接改 `zg.certification` 状态。数据库有严格状态转换触发器，任何异常更正都须由数据负责人按审计流程处理。
 
-```
-章   = 已完成任务数 / 任务总数
-课程 = 各章均值
-等级 = 各课程均值
-```
+## 汇报日期与时段
 
-四舍五入取整。所有任务计入，不按 `counts_toward_progress` 过滤。百分比不落库，读时聚合。
+- 唯一真实安排时间在 `zg.presentation_schedule.scheduled_at`（timestamptz）。
+- 对外统一显示 **日期 + 上午/下午**：08:00 派生上午，14:00 派生下午；旧版零点（00:00）为时段未记录 `period=null`，界面只显示日期，**不猜上午或下午**。
+- `report_time.py` 的 `report_period` / `local_report_period` 由 API 各读取面共用。上海时区按 `Asia/Shanghai`。
+- 改期保留原已确认时段；旧零点首次补选日期+时段才会使新值落库并通知；已确认时段与请求不一致返回 409。已知时段改日仍以 08:00/14:00 映射，不展示具体时分。
+- 发布、改期、更换评审、通知与回执均同一事务；批次目录自建结果持久化，已发布/被引用历史不可删除。
 
-## 写入规则
+## 作业、现场与通知
 
-| 情况 | 行为 |
-| --- | --- |
-| `expectedVersion` 等于库内版本 | 写入并 `version + 1` |
-| `expectedVersion` 不一致 | 409 |
-| 目标状态与当前一致 | 直接返回，不写库、不升版本 |
-| 章节不属于本人选课 | 404 |
-| 章节没有任务 | 422 |
+- 模块：草稿/首次提交、材料审核、发布候选、排期、助教审核、现场评价/评分、历史查看、重提。现场评价只在未配置评分细则的作业上允许直接通过/不通过，配置细则时走评分。
+- `presentation_result` 是现场结论事实：通过写入后同事务触发器重算课程完成；不通过/删除不满足完成条件。通知与业务写入同事务，避免“状态变了但没通知”或重复。
+- 真实样本中的 PDF 文件正文、完整评分细则/步长等若未提供，接口不编造；缺失可靠数据时相关分支 503/409/待核对。
+- 附件默认保存到 `service_storage` 的数据库材料表；OSS 未接入。上传/下载均复核登录、归属与授予范围。
+- 时间戳如使用毫秒整数（部分历史表 `submitted_at` 等）时保持原格式；新 timestamptz 字段按数据库时区归还。
 
-## 权限
+## 事务、错误与安全
 
-线上后端使用数据库角色 `service_web`：
+- 业务写操作使用事务；幂等键/首次成功回执避免重试重复写入；写后同事务回读/同快照校验。
+- 未认证 401、无权限 403、状态/版本冲突 409、输入错误 422、依赖缺失或损坏 503；不把“读不到”包装为空数组。
+- 应用不持有建表权（部署时按授权迁移角色执行）；数据库函数 `SECURITY DEFINER` 的刷新触发器有固定 `search_path`，不要扩大授权面。
+- `tests/` 是单元/契约层；数据库函数和跨表触发器是集成分支，需要真实本地副本 + 可回滚事务证据，不能只凭 mock。
+- 私有配置只在 `.env`/部署环境；仓库只含 `.env.example`。本地真实 dump/个人材料/密钥均不在 Git。
 
-| 对象 | 权限 |
-| --- | --- |
-| `zg.account` | SELECT；UPDATE(session_id) |
-| `zg.course`、`zg.chapter`、`zg.task`、`zg.enrollment`、`zg.course_material`、`zg.assignment` | SELECT |
-| `zg.task_progress`、`zg.chapter_revision` | SELECT、INSERT、UPDATE |
+## 历史资料与后续
 
-该角色不能建表、不能改表结构、不能访问其他 schema。迁移在部署时用管理员账号执行。
-
-## 接口分层
-
-```
-浏览器 → Next（18767）→ 同源代理 /servicesys/api/* → FastAPI（8011）→ PostgreSQL
-```
-
-前端只访问同源地址，Cookie 自动携带，无需 CORS。
-
-## 当前边界
-
-| 项 | 状态 |
-| --- | --- |
-| 提取码存储 | 明文（`course_material.access_code`）；`access_ciphertext` 保留未用 |
-| 联调账号 | 密码等于用户名 |
-| 大作业、助教端、管理端、消息、待办 | 未实现 |
+- 最新迁移头：`0012_course_completion`（本地副本）；`0001` 认证表，`0002` 学习辅助表，`0003` 附件，`0004` 规划，`0005` 本人待办，`0006` 提醒，`0007` 发布回执，`0008` 重提回执，`0009` 草稿，`0010` 等级申请回执，`0011` 批次目录，`0012` 课程完成。
+- 未完成移交项：后台终审/发证与证书存根、真实作业 PDF/评分细则数据补齐、最新代码上线与共享库迁移审批。更多接口和模块入口见 README。

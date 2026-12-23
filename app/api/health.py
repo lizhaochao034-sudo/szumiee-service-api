@@ -1,3 +1,5 @@
+"""提供进程存活检查，不探测数据库或其他依赖。"""
+
 from fastapi import APIRouter
 
 router = APIRouter(tags=["健康检查"])

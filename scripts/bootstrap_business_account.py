@@ -1,12 +1,8 @@
-"""把业务账号表 zg.account 变成可登录的账号来源。
+"""初始化一个可用业务账号表登录并已选课的联调学员。
 
-做三件事（幂等）：
-1. 补一个可空列 session_id（zg.account 原本没有）；
-2. 写入/更新一个测试学员账号（密码用 Argon2 哈希）；
-3. 给该学员加上指定课程的选课关系。
-
-表名与列名按开发库现状写死为 zg.account / zg.enrollment，
-若换库请用环境变量覆盖 BUSINESS_SCHEMA。
+使用 MIGRATION_DATABASE_URL 连接业务库，在 BUSINESS_SCHEMA 指定的模式
+（默认 zg）补齐会话列；账号、培养路线、课程和选课表须预先存在。
+测试密码由 TEST_PASSWORD 提供，只将密码哈希写入账号表。
 """
 
 import os
@@ -30,11 +26,20 @@ ACCOUNT_COLUMNS = (
 
 
 def main() -> None:
-    """建会话列、写测试学员、加选课，全部幂等。"""
+    """按登录名写入测试学员，并为其补齐指定课程的选课关系。
+
+    可用 TEST_USERNAME、TEST_NAME 和 TEST_COURSE_NAME 覆盖默认值。
+    更新已有账号时保留 ID，但清空当前会话。
+
+    Raises:
+        SystemExit: 密码或迁移连接缺失、密码长度不合法、课程不存在，
+            或事务执行失败。
+    """
     username = os.environ.get("TEST_USERNAME", "demo-student").strip()
     name = os.environ.get("TEST_NAME", "联调学员").strip()
     password = os.environ.get("TEST_PASSWORD", "")
     course_name = os.environ.get("TEST_COURSE_NAME", "C 语言").strip()
+
     if not 1 <= len(password) <= 1024:
         sys.exit("请通过 TEST_PASSWORD 提供测试密码。")
     url = MigrationSettings().migration_database_url
@@ -43,10 +48,12 @@ def main() -> None:
 
     engine = database_engine(url.get_secret_value())
     try:
+        # 将补列、账号更新和选课放在同一事务，避免留下只完成一半的初始化。
         with engine.begin() as connection:
             connection.execute(sa.text(
                 f"ALTER TABLE {SCHEMA}.account ADD COLUMN IF NOT EXISTS session_id uuid"
             ))
+
             route_id = connection.scalar(sa.text(
                 f"SELECT route_id FROM {SCHEMA}.route ORDER BY route_id LIMIT 1"
             ))
@@ -78,6 +85,7 @@ def main() -> None:
                 "notify_agent": True,
                 "session_id": None,
             }
+
             if existing is None:
                 account_id = str(uuid4())
                 payload = {"account_id": account_id, "username": username, **values}
@@ -98,6 +106,7 @@ def main() -> None:
                 )
                 action = "更新"
 
+            # 保留已有选课的完成状态，只在缺少关系时新增。
             connection.execute(
                 sa.text(
                     f"INSERT INTO {SCHEMA}.enrollment (account_id, course_id, completed) "
@@ -107,6 +116,7 @@ def main() -> None:
             )
     except SQLAlchemyError as error:
         sys.exit(f"初始化失败：{type(error).__name__}: {str(error).splitlines()[0]}")
+
     print(f"{action}账号 {username}（{account_id}），已选课程 {course_name}（{course_id}）。")
 
 
